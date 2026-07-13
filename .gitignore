@@ -1,0 +1,16 @@
+# Pebble / Moddable build output
+build/
+*.pbw
+*.xsa
+qemu_spi_flash.bin
+.lock-waf_*
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+
+# Editor
+.vscode/
+*.swp

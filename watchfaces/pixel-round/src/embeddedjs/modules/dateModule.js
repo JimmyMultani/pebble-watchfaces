@@ -2,6 +2,7 @@ import { createPixelGrid } from 'pixelGrid';
 import { drawGlyphText, measureGlyphText } from 'drawGlyphText';
 
 const PIXEL_SCALE = 3;
+const GAP_PX = 2;
 const START_Y = 20;
 
 const MONTH_ABBR = [
@@ -20,7 +21,7 @@ const MONTH_ABBR = [
 ];
 
 export function createDateModule(screenWidth, screenHeight, safeArea) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE);
+  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, GAP_PX);
 
   function isEnabled() {
     return true;

@@ -31,11 +31,11 @@ gotchas around settings storage on this build.
 ## Project layout
 
 ```
-config/clay-config.js          Clay settings schema (phone-side config webview)
 src/c/mdbl.c                   C glue around the Moddable runtime
 src/embeddedjs/main.js         JavaScript that runs on the watch
 src/embeddedjs/manifest.json   Moddable manifest
 src/pkjs/index.js              PebbleKit JS (phone-side) code
+src/pkjs/config.js             Clay settings schema (phone-side config webview)
 package.json                   Project metadata (UUID, platforms, resources)
 wscript                        Build rules — usually no need to edit
 ```

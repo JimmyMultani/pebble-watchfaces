@@ -31,6 +31,13 @@ build/install instructions specific to it.
   directory regardless of Yarn structure.
 - [pebble-tool](https://github.com/pebble-dev/pebble-tool) for building and
   installing to the emulator or a paired phone.
+- That `npm install` call has a side effect: npm's bundled `@npmcli/arborist`
+  unconditionally rewrites root `yarn.lock` into classic Yarn v1 format
+  whenever it finds one, regardless of Yarn Berry being in use — a long-open,
+  unfixed npm bug ([npm/cli#5126](https://github.com/npm/cli/issues/5126)).
+  `yarn install` wires up a pre-commit hook (`.githooks/pre-commit`, via
+  `core.hooksPath`) that blocks committing a corrupted `yarn.lock`; if it
+  fires, run `rm -f package-lock.json && yarn install` and re-stage.
 
 ## Formatting
 

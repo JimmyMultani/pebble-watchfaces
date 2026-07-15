@@ -5,8 +5,16 @@ build/
 qemu_spi_flash.bin
 .lock-waf_*
 
-# Node
+# Node / Yarn
 node_modules/
+**/package-lock.json
+**/.pnp.*
+**/.yarn/*
+!**/.yarn/patches
+!**/.yarn/plugins
+!**/.yarn/releases
+!**/.yarn/sdks
+!**/.yarn/versions
 
 # OS
 .DS_Store

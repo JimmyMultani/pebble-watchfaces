@@ -1,10 +1,15 @@
 export const DEFAULT_PIXEL_SCALE = 4;
-export const MAX_GAP_PX = 2;
+export const DEFAULT_GAP_PX = 2;
 
-export function createPixelGrid(screenWidth, screenHeight, pixelScale = DEFAULT_PIXEL_SCALE) {
+export function createPixelGrid(
+  screenWidth,
+  screenHeight,
+  pixelScale = DEFAULT_PIXEL_SCALE,
+  gapPx = DEFAULT_GAP_PX
+) {
   const gridWidth = Math.floor(screenWidth / pixelScale);
   const gridHeight = Math.floor(screenHeight / pixelScale);
-  const gap = Math.min(MAX_GAP_PX, pixelScale - 1);
+  const gap = Math.min(gapPx, pixelScale - 1);
   const dotSize = Math.max(1, pixelScale - gap);
   const dotOffset = Math.floor(gap / 2);
 

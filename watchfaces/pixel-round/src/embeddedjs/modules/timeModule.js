@@ -3,11 +3,12 @@ import { drawGlyphText, measureGlyphText } from 'drawGlyphText';
 import { GLYPH_HEIGHT } from 'glyphMap';
 
 const PIXEL_SCALE = 12;
+const GAP_PX = 2;
 const START_Y = 51;
 const ROW_GAP = 8;
 
 export function createTimeModule(screenWidth, screenHeight, safeArea) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE);
+  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, GAP_PX);
   const rowHeightPx = GLYPH_HEIGHT * PIXEL_SCALE;
   const row1Y = START_Y;
   const row2Y = START_Y + rowHeightPx + ROW_GAP;

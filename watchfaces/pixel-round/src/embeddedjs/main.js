@@ -10,15 +10,23 @@ const black = render.makeColor(0, 0, 0);
 const white = render.makeColor(255, 255, 255);
 
 const settings = new Map([
-  ['blockSeparationPx', 2],
-  ['showSteps', true],
-  ['showHeartRate', false],
+  ['blockGapPx', 2],
+  ['stepsVisible', true],
+  ['heartRateVisible', false],
 ]);
+
+// Internal settings keys deliberately differ from the wire messageKey names below —
+// see the Message gotcha in the top-level CLAUDE.md.
+const MESSAGE_KEY_TO_SETTING = {
+  blockSeparationPx: 'blockGapPx',
+  showSteps: 'stepsVisible',
+  showHeartRate: 'heartRateVisible',
+};
 
 const safeArea = createRoundSafeArea(render.width, render.height);
 
 function buildCompositor() {
-  const gapPx = settings.get('blockSeparationPx');
+  const gapPx = settings.get('blockGapPx');
   const timeModule = createTimeModule(render.width, render.height, safeArea, gapPx);
   const dateModule = createDateModule(render.width, render.height, safeArea, gapPx);
   return createCompositor(render, [dateModule, timeModule]);
@@ -30,14 +38,13 @@ function draw(date) {
   compositor.drawFrame(date, { background: black, foreground: white });
 }
 
-const SETTINGS_MESSAGE_KEYS = ['blockSeparationPx', 'showSteps', 'showHeartRate'];
-
 new Message({
-  keys: SETTINGS_MESSAGE_KEYS,
+  keys: Object.keys(MESSAGE_KEY_TO_SETTING),
   onReadable() {
     const payload = this.read();
-    payload.forEach((value, key) => {
-      settings.set(key, key === 'blockSeparationPx' ? Number(value) : value);
+    payload.forEach((value, messageKey) => {
+      const settingKey = MESSAGE_KEY_TO_SETTING[messageKey];
+      settings.set(settingKey, settingKey === 'blockGapPx' ? Number(value) : value);
     });
     compositor = buildCompositor();
     draw(new Date());

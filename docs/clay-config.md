@@ -51,3 +51,17 @@ If a setting affects how a render module is constructed (e.g. a layout
 parameter baked in at creation time, like `pixel-round`'s block-separation
 slider), rebuild the affected modules inside `onReadable` after updating the
 `Map`, rather than trying to mutate an already-constructed module in place.
+
+## Watch out for: numeric type coercion
+
+`Clay`/`AppMessage` don't guarantee a `slider` or numeric `input` value
+arrives on the watch as a JS number — it can come through as a string. Cast
+explicitly per key in `onReadable` (see `blockSeparationPx` in `main.js`):
+
+```js
+settings.set(key, key === 'blockSeparationPx' ? Number(value) : value);
+```
+
+Forgetting this for a new numeric setting won't error — it'll just silently
+produce string concatenation or `NaN` wherever the value is used in
+arithmetic, which is easy to miss in testing.

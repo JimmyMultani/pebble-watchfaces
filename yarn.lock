@@ -5,7 +5,7 @@
 "@rebble/clay@^1.0.10":
   version "1.0.10"
 
-"pixel-round@file:/private/tmp/claude-502/-Users-jimmymultani-projects-pebble-watchfaces/81f82a18-c878-4ad6-b077-0fb362e63b10/scratchpad/settings-clay-config/watchfaces/pixel-round":
+"pixel-round@file:/Users/jimmymultani/projects/pebble-watchfaces/watchfaces/pixel-round":
   version "1.0.0"
   resolved "file:watchfaces/pixel-round"
   dependencies:

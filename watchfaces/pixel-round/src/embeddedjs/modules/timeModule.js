@@ -7,8 +7,8 @@ const GAP_PX = 2;
 const START_Y = 51;
 const ROW_GAP = 8;
 
-export function createTimeModule(screenWidth, screenHeight, safeArea) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, GAP_PX);
+export function createTimeModule(screenWidth, screenHeight, safeArea, gapPx = GAP_PX) {
+  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, gapPx);
   const rowHeightPx = GLYPH_HEIGHT * PIXEL_SCALE;
   const row1Y = START_Y;
   const row2Y = START_Y + rowHeightPx + ROW_GAP;

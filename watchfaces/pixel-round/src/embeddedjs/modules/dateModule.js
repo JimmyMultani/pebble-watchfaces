@@ -20,8 +20,8 @@ const MONTH_ABBR = [
   'DEC',
 ];
 
-export function createDateModule(screenWidth, screenHeight, safeArea) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, GAP_PX);
+export function createDateModule(screenWidth, screenHeight, safeArea, gapPx = GAP_PX) {
+  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, gapPx);
 
   function isEnabled() {
     return true;

@@ -8,6 +8,24 @@ module.exports = [
     items: [
       {
         type: 'heading',
+        defaultValue: 'Appearance',
+      },
+      {
+        type: 'slider',
+        messageKey: 'blockSeparationPx',
+        label: 'Block separation',
+        defaultValue: 2,
+        min: 0,
+        max: 3,
+        step: 1,
+      },
+    ],
+  },
+  {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
         defaultValue: 'Complications',
       },
       {
@@ -21,52 +39,6 @@ module.exports = [
         messageKey: 'showHeartRate',
         label: 'Show heart rate',
         defaultValue: false,
-      },
-    ],
-  },
-  {
-    type: 'section',
-    items: [
-      {
-        type: 'heading',
-        defaultValue: 'Weather',
-      },
-      {
-        type: 'select',
-        messageKey: 'weatherProviderId',
-        label: 'Weather provider',
-        defaultValue: 'openweathermap',
-        options: [{ label: 'OpenWeatherMap', value: 'openweathermap' }],
-      },
-      {
-        type: 'input',
-        messageKey: 'weatherApiKey',
-        label: 'OpenWeatherMap API key',
-        defaultValue: '',
-        attributes: {
-          placeholder: 'API key',
-        },
-      },
-      {
-        type: 'select',
-        messageKey: 'weatherUnits',
-        label: 'Units',
-        defaultValue: 'metric',
-        options: [
-          { label: 'Celsius', value: 'metric' },
-          { label: 'Fahrenheit', value: 'imperial' },
-        ],
-      },
-      {
-        type: 'input',
-        messageKey: 'weatherRefreshMinutes',
-        label: 'Refresh interval (minutes)',
-        defaultValue: '30',
-        attributes: {
-          type: 'number',
-          min: 5,
-          max: 180,
-        },
       },
     ],
   },

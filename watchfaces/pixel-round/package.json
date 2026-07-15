@@ -23,12 +23,9 @@
       "watchface": true
     },
     "messageKeys": [
+      "blockSeparationPx",
       "showSteps",
-      "showHeartRate",
-      "weatherProviderId",
-      "weatherApiKey",
-      "weatherUnits",
-      "weatherRefreshMinutes"
+      "showHeartRate"
     ],
     "resources": {
       "media": []

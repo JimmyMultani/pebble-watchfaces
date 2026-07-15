@@ -1,8 +1,8 @@
-import Poco from "commodetto/Poco";
-import { createRoundSafeArea } from "roundSafeArea";
-import { createTimeModule } from "timeModule";
-import { createDateModule } from "dateModule";
-import { createCompositor } from "compositor";
+import Poco from 'commodetto/Poco';
+import { createRoundSafeArea } from 'roundSafeArea';
+import { createTimeModule } from 'timeModule';
+import { createDateModule } from 'dateModule';
+import { createCompositor } from 'compositor';
 
 const render = new Poco(screen);
 const black = render.makeColor(0, 0, 0);
@@ -14,8 +14,8 @@ const dateModule = createDateModule(render.width, render.height, safeArea);
 const compositor = createCompositor(render, [dateModule, timeModule]);
 
 function draw(date) {
-	compositor.drawFrame(date, { background: black, foreground: white });
+  compositor.drawFrame(date, { background: black, foreground: white });
 }
 
-watch.addEventListener("minutechange", (e) => draw(e.date));
+watch.addEventListener('minutechange', (e) => draw(e.date));
 draw(new Date());

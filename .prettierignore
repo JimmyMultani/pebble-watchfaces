@@ -1,0 +1,13 @@
+# Pebble / Moddable build output
+build/
+*.pbw
+*.xsa
+qemu_spi_flash.bin
+
+# Node
+node_modules/
+.yarn/
+yarn.lock
+
+# Vendor
+vendor/

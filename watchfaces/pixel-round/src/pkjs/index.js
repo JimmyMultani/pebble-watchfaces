@@ -1,3 +1,7 @@
-Pebble.addEventListener('ready', function (e) {
-  console.log('Hello world! - Sent from your javascript application.');
+var Clay = require('@rebble/clay');
+var clayConfig = require('../../config/clay-config');
+var clay = new Clay(clayConfig);
+
+Pebble.addEventListener('ready', function () {
+  console.log('pixel-round pkjs ready');
 });

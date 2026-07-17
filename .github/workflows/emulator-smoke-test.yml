@@ -239,4 +239,5 @@ jobs:
       - uses: marocchino/sticky-pull-request-comment@v3
         with:
           header: emulator-smoke-test
+          recreate: true
           path: comment.md

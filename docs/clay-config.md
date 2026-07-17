@@ -53,12 +53,12 @@ gotcha in the top-level `CLAUDE.md` for why this specific shape is required
 on this SDK build (no wrapping closure/factory around the `Map`).
 
 Give the `Map`'s internal keys different names than the wire `messageKey`s
-(e.g. `blockSeparationPx` on the wire, `blockGapPx` internally — see
-`main.js`). The native crash this SDK build is prone to (see the `CLAUDE.md`
-gotcha) has only ever been observed when an in-scope identifier's name
-exactly matches an entry in `Message`'s `keys` array; keeping the names
-distinct sidesteps that regardless of which storage shape you use. This also
-means plain `localStorage` (as used in
+(e.g. `showSteps` on the wire, `stepsVisible` internally — see `main.js`).
+The native crash this SDK build is prone to (see the `CLAUDE.md` gotcha) has
+only ever been observed when an in-scope identifier's name exactly matches
+an entry in `Message`'s `keys` array; keeping the names distinct sidesteps
+that regardless of which storage shape you use. This also means plain
+`localStorage` (as used in
 [coredevices/alloy-watchface-tutorial](https://github.com/coredevices/alloy-watchface-tutorial))
 is fine here too, as long as its property names don't collide with the wire
 keys — the `Map` isn't required, it's just what this repo already uses.
@@ -75,7 +75,6 @@ lookup table a `Map` too:
 
 ```js
 const MESSAGE_KEY_TO_SETTING = new Map([
-  ['blockSeparationPx', 'blockGapPx'],
   ['showSteps', 'stepsVisible'],
   ['showHeartRate', 'heartRateVisible'],
 ]);
@@ -89,18 +88,18 @@ If you add a second lookup table, translation map, or any other structure
 that shares property names with the wire `messageKey`s, make it a `Map` too.
 
 If a setting affects how a render module is constructed (e.g. a layout
-parameter baked in at creation time, like `pixel-round`'s block-separation
-slider), rebuild the affected modules inside `onReadable` after updating the
-`Map`, rather than trying to mutate an already-constructed module in place.
+parameter baked in at creation time), rebuild the affected modules inside
+`onReadable` after updating the `Map`, rather than trying to mutate an
+already-constructed module in place — see `buildCompositor()` in `main.js`.
 
 ## Watch out for: numeric type coercion
 
 `Clay`/`AppMessage` don't guarantee a `slider` or numeric `input` value
 arrives on the watch as a JS number — it can come through as a string. Cast
-explicitly per key in `onReadable` (see `blockGapPx` in `main.js`):
+explicitly per key in `onReadable`, e.g. for a hypothetical numeric setting:
 
 ```js
-settings.set(settingKey, settingKey === 'blockGapPx' ? Number(value) : value);
+settings.set(settingKey, settingKey === 'someNumericSetting' ? Number(value) : value);
 ```
 
 Forgetting this for a new numeric setting won't error — it'll just silently

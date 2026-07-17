@@ -1,9 +1,4 @@
-import { createPixelGrid } from 'pixelGrid';
-import { drawGlyphText, measureGlyphText } from 'drawGlyphText';
-
-const PIXEL_SCALE = 3;
-const GAP_PX = 2;
-const START_Y = 20;
+const TOP_MARGIN = 14;
 
 const MONTH_ABBR = [
   'JAN',
@@ -20,8 +15,8 @@ const MONTH_ABBR = [
   'DEC',
 ];
 
-export function createDateModule(screenWidth, screenHeight, safeArea, gapPx = GAP_PX) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, gapPx);
+export function createDateModule(safeArea, font) {
+  const y = Math.round(safeArea.centerY - safeArea.safeRadius) + TOP_MARGIN;
 
   function isEnabled() {
     return true;
@@ -30,11 +25,8 @@ export function createDateModule(screenWidth, screenHeight, safeArea, gapPx = GA
   function draw(render, ctx) {
     const text =
       MONTH_ABBR[ctx.date.getMonth()] + ' ' + String(ctx.date.getDate()).padStart(2, '0');
-    const widthPx = measureGlyphText(text) * PIXEL_SCALE;
-    const xPx = safeArea.centeredX(widthPx);
-    const gx = Math.round(xPx / PIXEL_SCALE);
-    const gy = Math.round(START_Y / PIXEL_SCALE);
-    drawGlyphText(grid, render, text, gx, gy, ctx.color);
+    const width = render.getTextWidth(text, font);
+    render.drawText(text, font, ctx.color, safeArea.centeredX(width), y);
   }
 
   return { isEnabled, draw };

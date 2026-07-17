@@ -60,6 +60,7 @@ jobs:
 
       - name: Add pebble-tool to PATH
         run: |
+          mkdir -p "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           [ -e "$HOME/.local/bin/pebble" ] || ln -s "$HOME/.local/share/uv/tools/pebble-tool/bin/pebble" "$HOME/.local/bin/pebble"
 

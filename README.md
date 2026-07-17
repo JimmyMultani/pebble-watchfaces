@@ -65,3 +65,4 @@ wire it into the Yarn workspace by running `yarn install` from the repo root.
 See `CLAUDE.md` for accumulated SDK/toolchain gotchas, and `docs/` for
 deeper walkthroughs of recurring patterns (e.g. adding a Clay settings
 config).
+

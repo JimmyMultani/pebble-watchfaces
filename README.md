@@ -30,7 +30,18 @@ build/install instructions specific to it.
   `pebble-tool` shells out to a plain `npm install` from inside each project
   directory regardless of Yarn structure.
 - [pebble-tool](https://github.com/pebble-dev/pebble-tool) for building and
-  installing to the emulator or a paired phone.
+  installing to the emulator or a paired phone, installed via
+  [uv](https://github.com/astral-sh/uv):
+
+  ```sh
+  uv tool install pebble-tool==$(cat .pebble-tool-version) --python "$(cat .python-version)"
+  pebble sdk install "$(cat .pebble-sdk-version)"
+  ```
+
+  `.pebble-tool-version`, `.python-version`, and `.pebble-sdk-version` are the
+  single source of truth for these versions — the CI emulator smoke test
+  reads the same files, so local development and CI never drift apart. Bump
+  a version by editing the file, not the command.
 - That `npm install` call has a side effect: npm's bundled `@npmcli/arborist`
   unconditionally rewrites root `yarn.lock` into classic Yarn v1 format
   whenever it finds one, regardless of Yarn Berry being in use — a long-open,

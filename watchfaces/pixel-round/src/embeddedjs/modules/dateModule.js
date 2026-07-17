@@ -1,4 +1,4 @@
-const TOP_MARGIN = 14;
+const TOP_MARGIN = 20;
 
 const MONTH_ABBR = [
   'JAN',

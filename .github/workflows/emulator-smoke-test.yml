@@ -5,6 +5,12 @@ on:
     paths:
       - 'watchfaces/**'
       - '.github/workflows/emulator-smoke-test.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'watchfaces/**'
+      - '.github/workflows/emulator-smoke-test.yml'
   workflow_dispatch:
 
 jobs:
@@ -39,20 +45,36 @@ jobs:
           corepack enable
           yarn install --immutable
 
+      - name: Load pinned toolchain versions
+        id: versions
+        run: |
+          echo "python=$(cat .python-version)" >> "$GITHUB_OUTPUT"
+          echo "pebble_tool=$(cat .pebble-tool-version)" >> "$GITHUB_OUTPUT"
+          echo "pebble_sdk=$(cat .pebble-sdk-version)" >> "$GITHUB_OUTPUT"
+
       - uses: astral-sh/setup-uv@v3
 
       - name: Install pebble-tool
         run: |
-          uv tool install pebble-tool --python 3.13
+          uv tool install pebble-tool==${{ steps.versions.outputs.pebble_tool }} --python ${{ steps.versions.outputs.python }}
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install system dependencies for the QEMU emulator
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
+        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        with:
+          packages: libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
+          version: 1.0
+
+      - name: Cache Pebble SDK
+        id: pebble-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pebble-sdk
+          key: pebble-sdk-${{ runner.os }}-${{ steps.versions.outputs.pebble_sdk }}
 
       - name: Install Pebble SDK
-        run: pebble sdk install 4.17
+        if: steps.pebble-sdk-cache.outputs.cache-hit != 'true'
+        run: pebble sdk install ${{ steps.versions.outputs.pebble_sdk }}
 
       - name: Build, install, and verify ${{ matrix.watchface }} stays alive on gabbro
         working-directory: watchfaces/${{ matrix.watchface }}
@@ -111,3 +133,100 @@ jobs:
           name: ${{ matrix.watchface }}-gabbro-screenshot
           path: /tmp/${{ matrix.watchface }}-screenshot.png
           if-no-files-found: ignore
+
+      - name: Record result
+        if: always()
+        run: |
+          success=false
+          [ -f "/tmp/${{ matrix.watchface }}-screenshot.png" ] && success=true
+          jq -n --arg watchface "${{ matrix.watchface }}" --argjson success "$success" \
+            '{watchface: $watchface, success: $success}' > "/tmp/${{ matrix.watchface }}-status.json"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.watchface }}-status
+          path: /tmp/${{ matrix.watchface }}-status.json
+
+  report:
+    needs: [discover, smoke-test]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-status'
+          path: statuses
+          merge-multiple: true
+
+      - name: Download screenshots
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-gabbro-screenshot'
+          path: screenshots
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Check for screenshots
+        id: check-screenshots
+        run: |
+          if [ -d screenshots ] && [ -n "$(ls -A screenshots 2>/dev/null)" ]; then
+            echo "has_screenshots=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_screenshots=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish screenshots to ci-screenshots branch
+        if: steps.check-screenshots.outputs.has_screenshots == 'true'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: ci-screenshots
+          publish_dir: screenshots
+          destination_dir: pr-${{ github.event.pull_request.number }}
+          keep_files: true
+          user_name: github-actions[bot]
+          user_email: github-actions[bot]@users.noreply.github.com
+          commit_message: "ci: Update smoke test screenshots for PR #${{ github.event.pull_request.number }}"
+
+      - name: Build comment body
+        run: |
+          {
+            echo "## Emulator smoke test results"
+            echo
+            echo "| Watchface | Result |"
+            echo "|---|---|"
+            for f in statuses/*.json; do
+              [ -e "$f" ] || continue
+              watchface=$(jq -r .watchface "$f")
+              success=$(jq -r .success "$f")
+              if [ "$success" = "true" ]; then
+                echo "| $watchface | ✅ passed |"
+              else
+                echo "| $watchface | ❌ failed |"
+              fi
+            done
+
+            if [ "${{ steps.check-screenshots.outputs.has_screenshots }}" = "true" ]; then
+              echo
+              path="pr-${{ github.event.pull_request.number }}"
+              for f in screenshots/*.png; do
+                [ -e "$f" ] || continue
+                name=$(basename "$f")
+                # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
+                # github.com blob URL with ?raw=true renders through the viewer's own session.
+                echo "![${name}](https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}/${name}?raw=true)"
+              done
+            fi
+          } > comment.md
+
+      - uses: marocchino/sticky-pull-request-comment@v3
+        with:
+          header: emulator-smoke-test
+          recreate: true
+          path: comment.md

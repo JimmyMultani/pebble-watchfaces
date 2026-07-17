@@ -30,7 +30,18 @@ build/install instructions specific to it.
   `pebble-tool` shells out to a plain `npm install` from inside each project
   directory regardless of Yarn structure.
 - [pebble-tool](https://github.com/pebble-dev/pebble-tool) for building and
-  installing to the emulator or a paired phone.
+  installing to the emulator or a paired phone, installed via
+  [uv](https://github.com/astral-sh/uv):
+
+  ```sh
+  uv tool install pebble-tool==$(cat .pebble-tool-version) --python "$(cat .python-version)"
+  pebble sdk install "$(cat .pebble-sdk-version)"
+  ```
+
+  `.pebble-tool-version`, `.python-version`, and `.pebble-sdk-version` are the
+  single source of truth for these versions — the CI emulator smoke test
+  reads the same files, so local development and CI never drift apart. Bump
+  a version by editing the file, not the command.
 - That `npm install` call has a side effect: npm's bundled `@npmcli/arborist`
   unconditionally rewrites root `yarn.lock` into classic Yarn v1 format
   whenever it finds one, regardless of Yarn Berry being in use — a long-open,
@@ -46,6 +57,21 @@ yarn format          # write
 yarn format:check    # CI-style check
 ```
 
+## CI
+
+`.github/workflows/emulator-smoke-test.yml` builds and installs every
+watchface on `pebble install --emulator gabbro` for each PR (and on push to
+`main`), then posts a pass/fail comment with a captured screenshot.
+
+GitHub has no API to attach a binary image directly to a PR comment, so the
+screenshot is published to a dedicated `ci-screenshots` branch (via
+[`peaceiris/actions-gh-pages`](https://github.com/peaceiris/actions-gh-pages))
+under `pr-<number>/`, then linked in the comment as a
+`github.com/.../blob/ci-screenshots/...?raw=true` URL — that route (unlike
+`raw.githubusercontent.com`) renders through the viewer's own GitHub session,
+which is required since this repo is private. Only `GITHUB_TOKEN` is
+involved; no extra credentials to provision.
+
 ## Adding a new watchface
 
 Scaffold with `pebble new-project --alloy <name>` inside `watchfaces/`, then
@@ -54,3 +80,4 @@ wire it into the Yarn workspace by running `yarn install` from the repo root.
 See `CLAUDE.md` for accumulated SDK/toolchain gotchas, and `docs/` for
 deeper walkthroughs of recurring patterns (e.g. adding a Clay settings
 config).
+

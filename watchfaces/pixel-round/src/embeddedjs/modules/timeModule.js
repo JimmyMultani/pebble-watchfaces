@@ -1,8 +1,10 @@
+const ROW_STEP_RATIO = 0.7;
+
 export function createTimeModule(safeArea, font) {
-  const rowHeight = font.height;
-  const blockHeight = rowHeight * 2;
+  const rowStep = font.height * ROW_STEP_RATIO;
+  const blockHeight = rowStep + font.height;
   const row1Y = Math.round(safeArea.centerY - blockHeight / 2);
-  const row2Y = row1Y + rowHeight;
+  const row2Y = Math.round(row1Y + rowStep);
 
   function isEnabled() {
     return true;

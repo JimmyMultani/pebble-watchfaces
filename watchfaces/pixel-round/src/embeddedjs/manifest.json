@@ -14,7 +14,7 @@
   },
   "resources": {
     "*-alpha": [
-      { "source": "./assets/VisitorTT1", "size": 88, "monochrome": true, "blocks": ["Basic Latin"] },
+      { "source": "./assets/VisitorTT1", "size": 104, "monochrome": true, "blocks": ["Basic Latin"] },
       { "source": "./assets/VisitorTT1", "size": 20, "monochrome": true, "blocks": ["Basic Latin"] }
     ]
   }

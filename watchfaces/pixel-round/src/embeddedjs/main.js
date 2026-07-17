@@ -1,6 +1,7 @@
 import Poco from 'commodetto/Poco';
 import Message from 'pebble/message';
 import { createRoundSafeArea } from 'roundSafeArea';
+import { resolveSecondaryGapPx } from 'pixelGrid';
 import { createTimeModule } from 'timeModule';
 import { createDateModule } from 'dateModule';
 import { createCompositor } from 'compositor';
@@ -30,7 +31,12 @@ const safeArea = createRoundSafeArea(render.width, render.height);
 function buildCompositor() {
   const gapPx = settings.get('blockGapPx');
   const timeModule = createTimeModule(render.width, render.height, safeArea, gapPx);
-  const dateModule = createDateModule(render.width, render.height, safeArea, gapPx);
+  const dateModule = createDateModule(
+    render.width,
+    render.height,
+    safeArea,
+    resolveSecondaryGapPx(gapPx)
+  );
   return createCompositor(render, [dateModule, timeModule]);
 }
 

@@ -16,12 +16,14 @@ const settings = new Map([
 ]);
 
 // Internal settings keys deliberately differ from the wire messageKey names below —
-// see the Message gotcha in the top-level CLAUDE.md.
-const MESSAGE_KEY_TO_SETTING = {
-  blockSeparationPx: 'blockGapPx',
-  showSteps: 'stepsVisible',
-  showHeartRate: 'heartRateVisible',
-};
+// see the Message gotcha in the top-level CLAUDE.md. This lookup must be a Map, not an
+// object literal — an object literal whose property names match Message's `keys` array
+// triggers the same native crash the Map-based settings store is meant to avoid.
+const MESSAGE_KEY_TO_SETTING = new Map([
+  ['blockSeparationPx', 'blockGapPx'],
+  ['showSteps', 'stepsVisible'],
+  ['showHeartRate', 'heartRateVisible'],
+]);
 
 const safeArea = createRoundSafeArea(render.width, render.height);
 
@@ -39,11 +41,11 @@ function draw(date) {
 }
 
 new Message({
-  keys: Object.keys(MESSAGE_KEY_TO_SETTING),
+  keys: Array.from(MESSAGE_KEY_TO_SETTING.keys()),
   onReadable() {
     const payload = this.read();
     payload.forEach((value, messageKey) => {
-      const settingKey = MESSAGE_KEY_TO_SETTING[messageKey];
+      const settingKey = MESSAGE_KEY_TO_SETTING.get(messageKey);
       settings.set(settingKey, settingKey === 'blockGapPx' ? Number(value) : value);
     });
     compositor = buildCompositor();

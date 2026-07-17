@@ -1,4 +1,6 @@
 import Poco from 'commodetto/Poco';
+import parseBMF from 'commodetto/parseBMF';
+import parseRLE from 'commodetto/parseRLE';
 import Message from 'pebble/message';
 import { createRoundSafeArea } from 'roundSafeArea';
 import { createTimeModule } from 'timeModule';
@@ -9,8 +11,16 @@ const render = new Poco(screen);
 const black = render.makeColor(0, 0, 0);
 const white = render.makeColor(255, 255, 255);
 
+function getFont(name, size) {
+  const font = parseBMF(new Resource(`${name}-${size}.fnt`));
+  font.bitmap = parseRLE(new Resource(`${name}-${size}-alpha.bm4`));
+  return font;
+}
+
+const timeFont = getFont('VisitorTT1', 112);
+const dateFont = getFont('VisitorTT1', 32);
+
 const settings = new Map([
-  ['blockGapPx', 0],
   ['stepsVisible', true],
   ['heartRateVisible', false],
 ]);
@@ -20,7 +30,6 @@ const settings = new Map([
 // object literal — an object literal whose property names match Message's `keys` array
 // triggers the same native crash the Map-based settings store is meant to avoid.
 const MESSAGE_KEY_TO_SETTING = new Map([
-  ['blockSeparationPx', 'blockGapPx'],
   ['showSteps', 'stepsVisible'],
   ['showHeartRate', 'heartRateVisible'],
 ]);
@@ -28,11 +37,8 @@ const MESSAGE_KEY_TO_SETTING = new Map([
 const safeArea = createRoundSafeArea(render.width, render.height);
 
 function buildCompositor() {
-  const gapPx = settings.get('blockGapPx');
-  const timeModule = createTimeModule(render.width, render.height, safeArea, gapPx);
-  // Below the time module's scale, the gap clamps well before the setting's max
-  // (see pixelGrid.js), so other modules just treat separation as on/off.
-  const dateModule = createDateModule(render.width, render.height, safeArea, gapPx > 0 ? 1 : 0);
+  const timeModule = createTimeModule(safeArea, timeFont);
+  const dateModule = createDateModule(safeArea, dateFont);
   return createCompositor(render, [dateModule, timeModule]);
 }
 
@@ -48,7 +54,7 @@ new Message({
     const payload = this.read();
     payload.forEach((value, messageKey) => {
       const settingKey = MESSAGE_KEY_TO_SETTING.get(messageKey);
-      settings.set(settingKey, settingKey === 'blockGapPx' ? Number(value) : value);
+      settings.set(settingKey, value);
     });
     compositor = buildCompositor();
     draw(new Date());

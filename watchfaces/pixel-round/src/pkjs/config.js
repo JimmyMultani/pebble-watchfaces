@@ -8,24 +8,6 @@ module.exports = [
     items: [
       {
         type: 'heading',
-        defaultValue: 'Appearance',
-      },
-      {
-        type: 'slider',
-        messageKey: 'blockSeparationPx',
-        label: 'Block separation',
-        defaultValue: 0,
-        min: 0,
-        max: 3,
-        step: 1,
-      },
-    ],
-  },
-  {
-    type: 'section',
-    items: [
-      {
-        type: 'heading',
         defaultValue: 'Complications',
       },
       {

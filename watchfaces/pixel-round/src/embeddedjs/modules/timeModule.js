@@ -1,28 +1,23 @@
-import { createPixelGrid } from 'pixelGrid';
-import { drawGlyphText, measureGlyphText } from 'drawGlyphText';
-import { GLYPH_HEIGHT } from 'glyphMap';
+const ROW_STEP_RATIO = 0.7;
+// Visitor TT1's reported getTextWidth runs wider than its actual rendered ink
+// (extra right-side bearing), which skews centeredX's midpoint left of true
+// center — most visible at this module's large point size. Tuned empirically
+// against on-device screenshots; see docs/bitmap-fonts.md.
+const HORIZONTAL_NUDGE_PX = 6;
 
-const PIXEL_SCALE = 12;
-const GAP_PX = 2;
-const START_Y = 51;
-const ROW_GAP = 8;
-
-export function createTimeModule(screenWidth, screenHeight, safeArea, gapPx = GAP_PX) {
-  const grid = createPixelGrid(screenWidth, screenHeight, PIXEL_SCALE, gapPx);
-  const rowHeightPx = GLYPH_HEIGHT * PIXEL_SCALE;
-  const row1Y = START_Y;
-  const row2Y = START_Y + rowHeightPx + ROW_GAP;
+export function createTimeModule(safeArea, font) {
+  const rowStep = font.height * ROW_STEP_RATIO;
+  const blockHeight = rowStep + font.height;
+  const row1Y = Math.round(safeArea.centerY - blockHeight / 2);
+  const row2Y = Math.round(row1Y + rowStep);
 
   function isEnabled() {
     return true;
   }
 
-  function drawRow(render, text, yPx, color) {
-    const widthPx = measureGlyphText(text) * PIXEL_SCALE;
-    const xPx = safeArea.centeredX(widthPx);
-    const gx = Math.round(xPx / PIXEL_SCALE);
-    const gy = Math.round(yPx / PIXEL_SCALE);
-    drawGlyphText(grid, render, text, gx, gy, color);
+  function drawRow(render, text, y, color) {
+    const width = render.getTextWidth(text, font);
+    render.drawText(text, font, color, safeArea.centeredX(width) + HORIZONTAL_NUDGE_PX, y);
   }
 
   function draw(render, ctx) {

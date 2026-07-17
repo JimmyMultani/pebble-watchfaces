@@ -1,5 +1,5 @@
 export const DEFAULT_PIXEL_SCALE = 4;
-export const DEFAULT_GAP_PX = 2;
+export const DEFAULT_GAP_PX = 0;
 
 export function createPixelGrid(
   screenWidth,

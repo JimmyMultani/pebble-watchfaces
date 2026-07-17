@@ -10,7 +10,7 @@ const black = render.makeColor(0, 0, 0);
 const white = render.makeColor(255, 255, 255);
 
 const settings = new Map([
-  ['blockGapPx', 2],
+  ['blockGapPx', 0],
   ['stepsVisible', true],
   ['heartRateVisible', false],
 ]);

@@ -57,6 +57,33 @@ yarn format          # write
 yarn format:check    # CI-style check
 ```
 
+## CI
+
+`.github/workflows/emulator-smoke-test.yml` builds and installs every
+watchface on `pebble install --emulator gabbro` for each PR (and on push to
+`main`), then posts a pass/fail comment with a captured screenshot.
+
+Screenshots are embedded via [`gh-image`](https://github.com/drogers0/gh-image),
+which uploads through GitHub's native attachment pipeline (the same one
+behind drag-and-drop in the web UI) instead of committing files to a
+dedicated branch. That pipeline has no scoped API token, so `gh-image`
+authenticates with a **browser session token from a dedicated bot account**
+— not a personal account, since a session token grants full account access,
+not a limited scope. Setup:
+
+1. Create a separate GitHub account for CI and add it as a repo collaborator
+   with **Write** access.
+2. Log into that account in a browser on a machine with the `gh` CLI, then:
+   ```sh
+   gh extension install drogers0/gh-image
+   gh image extract-token
+   gh image check-token --token <token>   # confirms it authenticates as the bot
+   ```
+3. Store the printed token as a repository secret named `GH_SESSION_TOKEN`.
+
+If that secret is missing or the session has expired, the workflow logs a
+warning and posts the comment without a screenshot rather than failing.
+
 ## Adding a new watchface
 
 Scaffold with `pebble new-project --alloy <name>` inside `watchfaces/`, then

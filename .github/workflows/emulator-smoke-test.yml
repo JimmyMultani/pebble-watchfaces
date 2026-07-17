@@ -154,7 +154,6 @@ jobs:
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
       pull-requests: write
     steps:
       - name: Download results
@@ -172,38 +171,31 @@ jobs:
           merge-multiple: true
         continue-on-error: true
 
-      - name: Publish screenshots to ci-screenshots branch
-        id: publish-screenshots
+      - name: Upload screenshots as native PR attachments
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_SESSION_TOKEN: ${{ secrets.GH_SESSION_TOKEN }}
         run: |
           set -uo pipefail
+          : > screenshot-embeds.txt
 
           if [ ! -d screenshots ] || [ -z "$(ls -A screenshots 2>/dev/null)" ]; then
-            echo "has_screenshots=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          dest="pr-${{ github.event.pull_request.number }}/${{ github.run_id }}"
-          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          if [ -z "${GH_SESSION_TOKEN:-}" ]; then
+            echo "::warning::GH_SESSION_TOKEN is not set; posting the comment without a screenshot."
+            exit 0
+          fi
 
-          git clone --quiet --depth 1 --branch ci-screenshots "$remote" ci-screenshots-repo || {
-            mkdir ci-screenshots-repo
-            git -C ci-screenshots-repo init --quiet
-            git -C ci-screenshots-repo checkout --quiet --orphan ci-screenshots
-          }
+          gh extension install drogers0/gh-image
 
-          mkdir -p "ci-screenshots-repo/$dest"
-          cp screenshots/*.png "ci-screenshots-repo/$dest/"
+          if ! gh image check-token; then
+            echo "::warning::GH_SESSION_TOKEN is invalid or expired; posting the comment without a screenshot."
+            exit 0
+          fi
 
-          git -C ci-screenshots-repo config user.name "github-actions[bot]"
-          git -C ci-screenshots-repo config user.email "github-actions[bot]@users.noreply.github.com"
-          git -C ci-screenshots-repo add -A
-          git -C ci-screenshots-repo commit --quiet -m "ci: Add smoke test screenshots for PR #${{ github.event.pull_request.number }} (run ${{ github.run_id }})"
-          git -C ci-screenshots-repo push --quiet "$remote" HEAD:ci-screenshots
-
-          echo "has_screenshots=true" >> "$GITHUB_OUTPUT"
-          echo "path=$dest" >> "$GITHUB_OUTPUT"
+          gh image screenshots/*.png --repo "${{ github.repository }}" > screenshot-embeds.txt
 
       - name: Build comment body
         run: |
@@ -223,16 +215,9 @@ jobs:
               fi
             done
 
-            if [ "${{ steps.publish-screenshots.outputs.has_screenshots }}" = "true" ]; then
+            if [ -s screenshot-embeds.txt ]; then
               echo
-              path="${{ steps.publish-screenshots.outputs.path }}"
-              for f in screenshots/*.png; do
-                [ -e "$f" ] || continue
-                name=$(basename "$f")
-                # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
-                # github.com blob URL with ?raw=true renders through the viewer's own session.
-                echo "![${name}](https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}/${name}?raw=true)"
-              done
+              cat screenshot-embeds.txt
             fi
           } > comment.md
 

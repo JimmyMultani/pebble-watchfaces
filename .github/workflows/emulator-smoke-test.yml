@@ -46,16 +46,25 @@ jobs:
           yarn install --immutable
 
       - uses: astral-sh/setup-uv@v3
+
+      - name: Cache pebble-tool uv install
+        id: pebble-tool-cache
+        uses: actions/cache@v4
         with:
-          enable-cache: true
+          path: ~/.local/share/uv/tools/pebble-tool
+          key: pebble-tool-${{ runner.os }}-5.0.39
 
       - name: Install pebble-tool
+        if: steps.pebble-tool-cache.outputs.cache-hit != 'true'
+        run: uv tool install pebble-tool==5.0.39 --python 3.13
+
+      - name: Add pebble-tool to PATH
         run: |
-          uv tool install pebble-tool==5.0.39 --python 3.13
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          [ -e "$HOME/.local/bin/pebble" ] || ln -s "$HOME/.local/share/uv/tools/pebble-tool/bin/pebble" "$HOME/.local/bin/pebble"
 
       - name: Install system dependencies for the QEMU emulator
-        uses: awalsh128/cache-apt-pkgs-action@v1.4.3
+        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
         with:
           packages: libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
           version: 1.0
@@ -232,4 +241,4 @@ jobs:
       - name: Post comment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md
+        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file comment.md

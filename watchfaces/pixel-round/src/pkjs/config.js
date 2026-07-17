@@ -14,7 +14,7 @@ module.exports = [
         type: 'slider',
         messageKey: 'blockSeparationPx',
         label: 'Block separation',
-        defaultValue: 2,
+        defaultValue: 0,
         min: 0,
         max: 3,
         step: 1,

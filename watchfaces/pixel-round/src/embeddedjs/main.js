@@ -10,7 +10,7 @@ const black = render.makeColor(0, 0, 0);
 const white = render.makeColor(255, 255, 255);
 
 const settings = new Map([
-  ['blockGapPx', 2],
+  ['blockGapPx', 0],
   ['stepsVisible', true],
   ['heartRateVisible', false],
 ]);
@@ -30,7 +30,9 @@ const safeArea = createRoundSafeArea(render.width, render.height);
 function buildCompositor() {
   const gapPx = settings.get('blockGapPx');
   const timeModule = createTimeModule(render.width, render.height, safeArea, gapPx);
-  const dateModule = createDateModule(render.width, render.height, safeArea, gapPx);
+  // Below the time module's scale, the gap clamps well before the setting's max
+  // (see pixelGrid.js), so other modules just treat separation as on/off.
+  const dateModule = createDateModule(render.width, render.height, safeArea, gapPx > 0 ? 1 : 0);
   return createCompositor(render, [dateModule, timeModule]);
 }
 

@@ -18,7 +18,7 @@ function getFont(name, size) {
 }
 
 const timeFont = getFont('VisitorTT1', 112);
-const dateFont = getFont('VisitorTT1', 20);
+const dateFont = getFont('VisitorTT1', 32);
 
 const settings = new Map([
   ['stepsVisible', true],

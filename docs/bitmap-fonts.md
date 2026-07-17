@@ -55,3 +55,30 @@ Switch `pixel-round`'s glyph rendering to this pattern if we need a fuller
 character set (lowercase, punctuation) or a less blocky look than the
 current hand-rolled grid supports — it's more setup than `glyphMap.js` but
 scales to any pixel typeface instead of one hand-authored per character.
+
+## Confirmed: gabbro's Poco port does support this (issue #6 follow-up)
+
+Issue #6 originally hit `CROAK: unexpected PocoGrayBitmapDraw` when trying
+this pattern and left it an open question whether `gabbro`'s Poco port
+could draw grayscale/anti-aliased bitmap fonts at all. Re-tested against
+the currently pinned SDK (`4.17`) / tool (`5.0.39`):
+
+- Building `coredevices/alloy-watchface-tutorial`'s `part6` standalone
+  (its actual `Jersey10-Regular.ttf`, the exact manifest snippet above,
+  `parseBMF`/`parseRLE`) and installing it on the `gabbro` emulator works
+  fine — no crash, text renders correctly.
+- Wiring that same font-loading code into `pixel-round`'s current
+  `main.js` as-is (on top of the existing `timeModule`/`dateModule`/
+  `compositor`/`pixelGrid`/`glyphMap` module set) makes the emulator go
+  unresponsive after install (`pebble screenshot`/`pebble logs` both time
+  out on the very first handshake, no crash log ever reaches the tool).
+- Trimming `pixel-round`'s manifest down to just `main.js` + the font
+  code (temporarily dropping the other modules) made the exact same
+  font-loading code render fine again.
+
+So the `CROAK`/hang isn't a `gabbro` Poco limitation — it's `pixel-round`
+hitting the XS heap ceiling documented in the top-level `CLAUDE.md`
+("already right up against the XS JS heap ceiling"). Adopting this font
+pattern in `pixel-round` for real will need that heap-ceiling problem
+solved first (see the `ModdableCreationRecord` open question in
+`CLAUDE.md`), not just the font pipeline itself.

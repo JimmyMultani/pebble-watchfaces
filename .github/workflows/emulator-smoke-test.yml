@@ -47,22 +47,10 @@ jobs:
 
       - uses: astral-sh/setup-uv@v3
 
-      - name: Cache pebble-tool uv install
-        id: pebble-tool-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/uv/tools/pebble-tool
-          key: pebble-tool-${{ runner.os }}-5.0.39
-
       - name: Install pebble-tool
-        if: steps.pebble-tool-cache.outputs.cache-hit != 'true'
-        run: uv tool install pebble-tool==5.0.39 --python 3.13
-
-      - name: Add pebble-tool to PATH
         run: |
-          mkdir -p "$HOME/.local/bin"
+          uv tool install pebble-tool==5.0.39 --python 3.13
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          [ -e "$HOME/.local/bin/pebble" ] || ln -s "$HOME/.local/share/uv/tools/pebble-tool/bin/pebble" "$HOME/.local/bin/pebble"
 
       - name: Install system dependencies for the QEMU emulator
         uses: awalsh128/cache-apt-pkgs-action@v1.6.3

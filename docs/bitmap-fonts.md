@@ -17,7 +17,7 @@ Drop a `.ttf`/`.otf` under `src/embeddedjs/assets/`, then declare it in
 ```json
 "resources": {
   "*-alpha": [
-    { "source": "./assets/VisitorTT1", "size": 88, "monochrome": true, "blocks": ["Basic Latin"] },
+    { "source": "./assets/VisitorTT1", "size": 112, "monochrome": true, "blocks": ["Basic Latin"] },
     { "source": "./assets/VisitorTT1", "size": 20, "monochrome": true, "blocks": ["Basic Latin"] }
   ]
 }
@@ -38,7 +38,7 @@ function getFont(name, size) {
   return font;
 }
 
-const timeFont = getFont('VisitorTT1', 88);
+const timeFont = getFont('VisitorTT1', 112);
 ```
 
 ## 3. Draw with it
@@ -50,6 +50,20 @@ The loaded `Font` object also exposes `height`/`ascent` (see
 `dateModule.js` use to position rows — `drawText`'s `y` is the top of the
 glyph box, not a text baseline, so stacking rows means adding `font.height`
 per row rather than computing a baseline offset.
+
+## Watch out for: getTextWidth vs. actual rendered ink
+
+`getTextWidth`'s reported advance width isn't guaranteed to match a font's
+actual rendered ink width — Visitor TT1 specifically carries extra
+right-side bearing, so centering purely off `getTextWidth` (`centerX -
+width/2`) lands consistently left of true center. This was invisible at
+`dateModule.js`'s small size (~1-2px, measured via a screenshot pixel-bbox
+check) but a clearly visible ~6px at `timeModule.js`'s large size —
+confirmed by comparing each rendered row's actual ink bounding box (via
+Pillow on a `pebble screenshot` capture) against the screen's true center,
+not just eyeballing it. `timeModule.js`'s `HORIZONTAL_NUDGE_PX` corrects
+for this; it's a constant tuned against this specific font at this
+specific size, not a generic fix — re-measure if the font or size changes.
 
 ## Adding a new pixel typeface later
 

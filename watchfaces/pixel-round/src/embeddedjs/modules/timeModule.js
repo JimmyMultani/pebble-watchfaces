@@ -1,4 +1,9 @@
 const ROW_STEP_RATIO = 0.7;
+// Visitor TT1's reported getTextWidth runs wider than its actual rendered ink
+// (extra right-side bearing), which skews centeredX's midpoint left of true
+// center — most visible at this module's large point size. Tuned empirically
+// against on-device screenshots; see docs/bitmap-fonts.md.
+const HORIZONTAL_NUDGE_PX = 6;
 
 export function createTimeModule(safeArea, font) {
   const rowStep = font.height * ROW_STEP_RATIO;
@@ -12,7 +17,7 @@ export function createTimeModule(safeArea, font) {
 
   function drawRow(render, text, y, color) {
     const width = render.getTextWidth(text, font);
-    render.drawText(text, font, color, safeArea.centeredX(width), y);
+    render.drawText(text, font, color, safeArea.centeredX(width) + HORIZONTAL_NUDGE_PX, y);
   }
 
   function draw(render, ctx) {

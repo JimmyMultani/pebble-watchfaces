@@ -17,7 +17,7 @@ function getFont(name, size) {
   return font;
 }
 
-const timeFont = getFont('VisitorTT1', 104);
+const timeFont = getFont('VisitorTT1', 112);
 const dateFont = getFont('VisitorTT1', 20);
 
 const settings = new Map([

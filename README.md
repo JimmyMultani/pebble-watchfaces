@@ -63,26 +63,14 @@ yarn format:check    # CI-style check
 watchface on `pebble install --emulator gabbro` for each PR (and on push to
 `main`), then posts a pass/fail comment with a captured screenshot.
 
-Screenshots are embedded via [`gh-image`](https://github.com/drogers0/gh-image),
-which uploads through GitHub's native attachment pipeline (the same one
-behind drag-and-drop in the web UI) instead of committing files to a
-dedicated branch. That pipeline has no scoped API token, so `gh-image`
-authenticates with a **browser session token from a dedicated bot account**
-— not a personal account, since a session token grants full account access,
-not a limited scope. Setup:
-
-1. Create a separate GitHub account for CI and add it as a repo collaborator
-   with **Write** access.
-2. Log into that account in a browser on a machine with the `gh` CLI, then:
-   ```sh
-   gh extension install drogers0/gh-image
-   gh image extract-token
-   gh image check-token --token <token>   # confirms it authenticates as the bot
-   ```
-3. Store the printed token as a repository secret named `GH_SESSION_TOKEN`.
-
-If that secret is missing or the session has expired, the workflow logs a
-warning and posts the comment without a screenshot rather than failing.
+GitHub has no API to attach a binary image directly to a PR comment, so the
+screenshot is published to a dedicated `ci-screenshots` branch (via
+[`peaceiris/actions-gh-pages`](https://github.com/peaceiris/actions-gh-pages))
+under `pr-<number>/`, then linked in the comment as a
+`github.com/.../blob/ci-screenshots/...?raw=true` URL — that route (unlike
+`raw.githubusercontent.com`) renders through the viewer's own GitHub session,
+which is required since this repo is private. Only `GITHUB_TOKEN` is
+involved; no extra credentials to provision.
 
 ## Adding a new watchface
 

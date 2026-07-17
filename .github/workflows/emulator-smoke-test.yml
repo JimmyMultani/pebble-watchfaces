@@ -5,6 +5,12 @@ on:
     paths:
       - 'watchfaces/**'
       - '.github/workflows/emulator-smoke-test.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'watchfaces/**'
+      - '.github/workflows/emulator-smoke-test.yml'
   workflow_dispatch:
 
 jobs:
@@ -40,18 +46,29 @@ jobs:
           yarn install --immutable
 
       - uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
 
       - name: Install pebble-tool
         run: |
-          uv tool install pebble-tool --python 3.13
+          uv tool install pebble-tool==5.0.39 --python 3.13
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install system dependencies for the QEMU emulator
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
+        uses: awalsh128/cache-apt-pkgs-action@v1.4.3
+        with:
+          packages: libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
+          version: 1.0
+
+      - name: Cache Pebble SDK
+        id: pebble-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pebble-sdk
+          key: pebble-sdk-${{ runner.os }}-4.17
 
       - name: Install Pebble SDK
+        if: steps.pebble-sdk-cache.outputs.cache-hit != 'true'
         run: pebble sdk install 4.17
 
       - name: Build, install, and verify ${{ matrix.watchface }} stays alive on gabbro
@@ -111,3 +128,108 @@ jobs:
           name: ${{ matrix.watchface }}-gabbro-screenshot
           path: /tmp/${{ matrix.watchface }}-screenshot.png
           if-no-files-found: ignore
+
+      - name: Record result
+        if: always()
+        run: |
+          success=false
+          [ -f "/tmp/${{ matrix.watchface }}-screenshot.png" ] && success=true
+          jq -n --arg watchface "${{ matrix.watchface }}" --argjson success "$success" \
+            '{watchface: $watchface, success: $success}' > "/tmp/${{ matrix.watchface }}-status.json"
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.watchface }}-status
+          path: /tmp/${{ matrix.watchface }}-status.json
+
+  report:
+    needs: [discover, smoke-test]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Download results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-status'
+          path: statuses
+          merge-multiple: true
+
+      - name: Download screenshots
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-gabbro-screenshot'
+          path: screenshots
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Publish screenshots to ci-screenshots branch
+        id: publish-screenshots
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+
+          if [ ! -d screenshots ] || [ -z "$(ls -A screenshots 2>/dev/null)" ]; then
+            echo "has_screenshots=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          dest="pr-${{ github.event.pull_request.number }}/${{ github.run_id }}"
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+
+          git clone --quiet --depth 1 --branch ci-screenshots "$remote" ci-screenshots-repo || {
+            mkdir ci-screenshots-repo
+            git -C ci-screenshots-repo init --quiet
+            git -C ci-screenshots-repo checkout --quiet --orphan ci-screenshots
+          }
+
+          mkdir -p "ci-screenshots-repo/$dest"
+          cp screenshots/*.png "ci-screenshots-repo/$dest/"
+
+          git -C ci-screenshots-repo config user.name "github-actions[bot]"
+          git -C ci-screenshots-repo config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C ci-screenshots-repo add -A
+          git -C ci-screenshots-repo commit --quiet -m "ci: Add smoke test screenshots for PR #${{ github.event.pull_request.number }} (run ${{ github.run_id }})"
+          git -C ci-screenshots-repo push --quiet "$remote" HEAD:ci-screenshots
+
+          echo "has_screenshots=true" >> "$GITHUB_OUTPUT"
+          echo "path=$dest" >> "$GITHUB_OUTPUT"
+
+      - name: Build comment body
+        run: |
+          {
+            echo "## Emulator smoke test results"
+            echo
+            echo "| Watchface | Result |"
+            echo "|---|---|"
+            for f in statuses/*.json; do
+              [ -e "$f" ] || continue
+              watchface=$(jq -r .watchface "$f")
+              success=$(jq -r .success "$f")
+              if [ "$success" = "true" ]; then
+                echo "| $watchface | ✅ passed |"
+              else
+                echo "| $watchface | ❌ failed |"
+              fi
+            done
+
+            if [ "${{ steps.publish-screenshots.outputs.has_screenshots }}" = "true" ]; then
+              echo
+              path="${{ steps.publish-screenshots.outputs.path }}"
+              for f in screenshots/*.png; do
+                [ -e "$f" ] || continue
+                name=$(basename "$f")
+                echo "![${name}](https://raw.githubusercontent.com/${{ github.repository }}/ci-screenshots/${path}/${name})"
+              done
+            fi
+          } > comment.md
+
+      - name: Post comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md

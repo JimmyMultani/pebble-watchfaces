@@ -8,6 +8,12 @@
 // for why unused bindings aren't added speculatively.
 const TOP_MARGIN = 20;
 
+// Visitor TT1's space glyph is ~7x wider than its inter-letter spacing at
+// this size (measured: 22px vs ~3px via a screenshot column-scan) — drawn
+// explicitly instead of relying on a literal ' ' in the string, same pattern
+// as timeModule.js's tuned row spacing. Re-measure if the font/size changes.
+const MONTH_DAY_GAP_PX = 8;
+
 const MONTH_ABBR = [
   'JAN',
   'FEB',
@@ -31,10 +37,14 @@ export function createDateModule(safeArea, font) {
   }
 
   function draw(render, ctx) {
-    const text =
-      MONTH_ABBR[ctx.date.getMonth()] + ' ' + String(ctx.date.getDate()).padStart(2, '0');
-    const width = render.getTextWidth(text, font);
-    render.drawText(text, font, ctx.color, safeArea.centeredX(width), y);
+    const month = MONTH_ABBR[ctx.date.getMonth()];
+    const day = String(ctx.date.getDate()).padStart(2, '0');
+    const monthWidth = render.getTextWidth(month, font);
+    const dayWidth = render.getTextWidth(day, font);
+    const totalWidth = monthWidth + MONTH_DAY_GAP_PX + dayWidth;
+    const startX = safeArea.centeredX(totalWidth);
+    render.drawText(month, font, ctx.color, startX, y);
+    render.drawText(day, font, ctx.color, startX + monthWidth + MONTH_DAY_GAP_PX, y);
   }
 
   return { isEnabled, draw };

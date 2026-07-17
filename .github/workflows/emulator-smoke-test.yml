@@ -208,7 +208,6 @@ jobs:
       - name: Build comment body
         run: |
           {
-            echo "<!-- emulator-smoke-test-report -->"
             echo "## Emulator smoke test results"
             echo
             echo "| Watchface | Result |"
@@ -237,18 +236,7 @@ jobs:
             fi
           } > comment.md
 
-      - name: Delete previous smoke-test comments
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -uo pipefail
-          gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              --paginate --jq '.[] | select(.body | startswith("<!-- emulator-smoke-test-report -->")) | .id' |
-            while read -r comment_id; do
-              gh api -X DELETE "repos/${{ github.repository }}/issues/comments/$comment_id"
-            done
-
-      - name: Post comment
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file comment.md
+      - uses: marocchino/sticky-pull-request-comment@v3
+        with:
+          header: emulator-smoke-test
+          path: comment.md

@@ -1,0 +1,113 @@
+name: Emulator smoke test
+
+on:
+  pull_request:
+    paths:
+      - 'watchfaces/**'
+      - '.github/workflows/emulator-smoke-test.yml'
+  workflow_dispatch:
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      watchfaces: ${{ steps.list.outputs.watchfaces }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: list
+        run: |
+          watchfaces=$(find watchfaces -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | jq -R -s -c 'split("\n")[:-1]')
+          echo "watchfaces=$watchfaces" >> "$GITHUB_OUTPUT"
+
+  smoke-test:
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        watchface: ${{ fromJson(needs.discover.outputs.watchfaces) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Enable Corepack and install JS dependencies
+        run: |
+          corepack enable
+          yarn install --immutable
+
+      - uses: astral-sh/setup-uv@v3
+
+      - name: Install pebble-tool
+        run: |
+          uv tool install pebble-tool --python 3.13
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install system dependencies for the QEMU emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
+
+      - name: Install Pebble SDK
+        run: pebble sdk install 4.17
+
+      - name: Build, install, and verify ${{ matrix.watchface }} stays alive on gabbro
+        working-directory: watchfaces/${{ matrix.watchface }}
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          set -uo pipefail
+
+          pebble build
+
+          max_attempts=3
+          attempt=1
+          success=false
+
+          while [ "$attempt" -le "$max_attempts" ]; do
+            echo "::group::pebble install attempt $attempt/$max_attempts"
+            pkill -9 -f qemu-pebble || true
+            pkill -9 -f pypkjs || true
+            sleep 2
+
+            timeout 90 pebble install --emulator gabbro 2>&1 | tee "/tmp/install-$attempt.log"
+            install_status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+
+            if [ "$install_status" -eq 0 ] && grep -q "App install succeeded" "/tmp/install-$attempt.log"; then
+              success=true
+              break
+            fi
+
+            echo "Attempt $attempt failed or timed out (exit $install_status) — treating as a transient emulator-spawn issue and retrying."
+            attempt=$((attempt + 1))
+          done
+
+          if [ "$success" != true ]; then
+            echo "::error::pebble install never succeeded after $max_attempts attempts."
+            exit 1
+          fi
+
+          # Give the app a moment to settle, then confirm it's actually alive rather than
+          # crash-looping. A slow or failing screenshot here is the reliable signal for the
+          # native-crash gotcha documented in CLAUDE.md (e.g. an object literal whose property
+          # names collide with a Message `keys` array) — the install itself can succeed even
+          # when the app crashes moments later.
+          sleep 3
+          if ! timeout 15 pebble screenshot --emulator gabbro "/tmp/${{ matrix.watchface }}-screenshot.png"; then
+            echo "::error::pebble screenshot failed or timed out after a successful install — the app likely crashed or is boot-looping. See CLAUDE.md's Message/object-literal gotcha."
+            exit 1
+          fi
+
+          echo "${{ matrix.watchface }} installed on gabbro and confirmed alive."
+
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.watchface }}-gabbro-screenshot
+          path: /tmp/${{ matrix.watchface }}-screenshot.png
+          if-no-files-found: ignore

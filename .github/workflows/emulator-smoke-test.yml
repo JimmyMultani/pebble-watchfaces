@@ -233,7 +233,9 @@ jobs:
               for f in screenshots/*.png; do
                 [ -e "$f" ] || continue
                 name=$(basename "$f")
-                echo "![${name}](https://raw.githubusercontent.com/${{ github.repository }}/ci-screenshots/${path}/${name})"
+                # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
+                # github.com blob URL with ?raw=true renders through the viewer's own session.
+                echo "![${name}](https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}/${name}?raw=true)"
               done
             fi
           } > comment.md

@@ -63,6 +63,31 @@ means plain `localStorage` (as used in
 is fine here too, as long as its property names don't collide with the wire
 keys — the `Map` isn't required, it's just what this repo already uses.
 
+**This applies to every object in the module, not just the settings store.**
+`pixel-round` briefly shipped a `MESSAGE_KEY_TO_SETTING` lookup table (wire
+key → internal key) as a plain object literal, with `Message`'s `keys` array
+derived from `Object.keys(MESSAGE_KEY_TO_SETTING)`. That guarantees the
+object's own property names exactly match the `keys` array — the precise
+collision the gotcha describes — and it reproduced the native crash
+(observed as `gabbro` boot-looping in the emulator, `pebble install`
+succeeding but the connection dying moments later). The fix was making that
+lookup table a `Map` too:
+
+```js
+const MESSAGE_KEY_TO_SETTING = new Map([
+  ['blockSeparationPx', 'blockGapPx'],
+  ['showSteps', 'stepsVisible'],
+  ['showHeartRate', 'heartRateVisible'],
+]);
+// ...
+keys: Array.from(MESSAGE_KEY_TO_SETTING.keys()),
+// ...
+const settingKey = MESSAGE_KEY_TO_SETTING.get(messageKey);
+```
+
+If you add a second lookup table, translation map, or any other structure
+that shares property names with the wire `messageKey`s, make it a `Map` too.
+
 If a setting affects how a render module is constructed (e.g. a layout
 parameter baked in at creation time, like `pixel-round`'s block-separation
 slider), rebuild the affected modules inside `onReadable` after updating the

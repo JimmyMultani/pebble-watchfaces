@@ -3,13 +3,30 @@ name: Emulator smoke test
 on:
   pull_request:
     paths:
-      - 'watchfaces/pixel-round/**'
+      - 'watchfaces/**'
       - '.github/workflows/emulator-smoke-test.yml'
   workflow_dispatch:
 
 jobs:
-  pixel-round:
+  discover:
     runs-on: ubuntu-latest
+    outputs:
+      watchfaces: ${{ steps.list.outputs.watchfaces }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: list
+        run: |
+          watchfaces=$(find watchfaces -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | jq -R -s -c 'split("\n")[:-1]')
+          echo "watchfaces=$watchfaces" >> "$GITHUB_OUTPUT"
+
+  smoke-test:
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        watchface: ${{ fromJson(needs.discover.outputs.watchfaces) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,8 +54,8 @@ jobs:
       - name: Install Pebble SDK
         run: pebble sdk install 4.17
 
-      - name: Build, install, and verify pixel-round stays alive on gabbro
-        working-directory: watchfaces/pixel-round
+      - name: Build, install, and verify ${{ matrix.watchface }} stays alive on gabbro
+        working-directory: watchfaces/${{ matrix.watchface }}
         env:
           SDL_VIDEODRIVER: dummy
         run: |
@@ -80,17 +97,17 @@ jobs:
           # names collide with a Message `keys` array) — the install itself can succeed even
           # when the app crashes moments later.
           sleep 3
-          if ! timeout 15 pebble screenshot --emulator gabbro /tmp/pixel-round-screenshot.png; then
+          if ! timeout 15 pebble screenshot --emulator gabbro "/tmp/${{ matrix.watchface }}-screenshot.png"; then
             echo "::error::pebble screenshot failed or timed out after a successful install — the app likely crashed or is boot-looping. See CLAUDE.md's Message/object-literal gotcha."
             exit 1
           fi
 
-          echo "pixel-round installed on gabbro and confirmed alive."
+          echo "${{ matrix.watchface }} installed on gabbro and confirmed alive."
 
       - name: Upload screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pixel-round-gabbro-screenshot
-          path: /tmp/pixel-round-screenshot.png
+          name: ${{ matrix.watchface }}-gabbro-screenshot
+          path: /tmp/${{ matrix.watchface }}-screenshot.png
           if-no-files-found: ignore

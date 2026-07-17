@@ -1,15 +1,6 @@
 export const DEFAULT_PIXEL_SCALE = 4;
 export const DEFAULT_GAP_PX = 2;
 
-// At small pixelScale values (e.g. the date module's 3px), the gap clamps to
-// pixelScale - 1 well before reaching the setting's max, so scaling the gap
-// proportionally to the time module's larger range just reproduces the same
-// couple of renders under different slider values. Modules other than the
-// time module should treat separation as binary instead.
-export function resolveSecondaryGapPx(gapPx) {
-  return gapPx > 0 ? 1 : 0;
-}
-
 export function createPixelGrid(
   screenWidth,
   screenHeight,

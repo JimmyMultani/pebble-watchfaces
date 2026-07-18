@@ -23,11 +23,17 @@
       "watchface": true
     },
     "capabilities": [
+      "location",
       "configurable"
     ],
     "messageKeys": [
       "showSteps",
-      "showHeartRate"
+      "showHeartRate",
+      "showWeather",
+      "weatherUseFahrenheit",
+      "weatherTemp",
+      "weatherIconIndex",
+      "requestWeatherUpdate"
     ],
     "resources": {
       "media": []

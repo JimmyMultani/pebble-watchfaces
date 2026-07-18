@@ -2,8 +2,9 @@ const ROW_STEP_RATIO = 0.7;
 // Visitor TT1's reported getTextWidth runs wider than its actual rendered ink
 // (extra right-side bearing), which skews centeredX's midpoint left of true
 // center — most visible at this module's large point size. Tuned empirically
-// against on-device screenshots; see docs/bitmap-fonts.md.
-const HORIZONTAL_NUDGE_PX = 6;
+// against on-device screenshots; see docs/bitmap-fonts.md. Exported so other
+// modules (e.g. weatherModule.js) can compute this block's true right edge.
+export const HORIZONTAL_NUDGE_PX = 6;
 
 export function createTimeModule(safeArea, font) {
   const rowStep = font.height * ROW_STEP_RATIO;

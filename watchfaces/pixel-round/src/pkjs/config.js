@@ -25,6 +25,27 @@ module.exports = [
     ],
   },
   {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
+        defaultValue: 'Weather',
+      },
+      {
+        type: 'toggle',
+        messageKey: 'showWeather',
+        label: 'Show weather',
+        defaultValue: true,
+      },
+      {
+        type: 'toggle',
+        messageKey: 'weatherUseFahrenheit',
+        label: 'Use Fahrenheit',
+        defaultValue: false,
+      },
+    ],
+  },
+  {
     type: 'submit',
     defaultValue: 'Save Settings',
   },

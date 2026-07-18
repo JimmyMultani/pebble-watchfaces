@@ -15,7 +15,9 @@
   "resources": {
     "*-alpha": [
       { "source": "./assets/VisitorTT1", "size": 112, "monochrome": true, "blocks": ["Basic Latin"] },
-      { "source": "./assets/VisitorTT1", "size": 32, "monochrome": true, "blocks": ["Basic Latin"] }
+      { "source": "./assets/VisitorTT1", "size": 32, "monochrome": true, "blocks": ["Basic Latin"] },
+      { "source": "./assets/VisitorTT1", "size": 24, "monochrome": true, "blocks": ["Basic Latin"] },
+      "./assets/weather-icons"
     ]
   }
 }

@@ -4,6 +4,8 @@ static Window *s_main_window;
 static TextLayer *s_hours_layer;
 static TextLayer *s_minutes_layer;
 static TextLayer *s_date_layer;
+static GFont s_time_font;
+static GFont s_date_font;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -44,18 +46,18 @@ static void main_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
 
-  GFont time_font = fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD);
-  GFont date_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
+  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_112));
+  s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
 
   // Stacked HH / MM rows, roughly centered vertically — mirrors the
-  // two-row layout the original Alloy timeModule.js used, tuned for a
-  // system font here since checkpoint 2 swaps in the custom pixel font.
+  // two-row layout the original Alloy timeModule.js used, now with the
+  // real Visitor TT1 pixel font instead of a system font.
   s_hours_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(66, 60), bounds.size.w, 50), time_font);
+      GRect(0, PBL_IF_ROUND_ELSE(38, 32), bounds.size.w, 120), s_time_font);
   s_minutes_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(108, 102), bounds.size.w, 50), time_font);
+      GRect(0, PBL_IF_ROUND_ELSE(122, 116), bounds.size.w, 120), s_time_font);
   s_date_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(38, 32), bounds.size.w, 30), date_font);
+      GRect(0, PBL_IF_ROUND_ELSE(10, 4), bounds.size.w, 34), s_date_font);
 
   layer_add_child(window_layer, text_layer_get_layer(s_date_layer));
   layer_add_child(window_layer, text_layer_get_layer(s_hours_layer));
@@ -66,6 +68,8 @@ static void main_window_unload(Window *window) {
   text_layer_destroy(s_hours_layer);
   text_layer_destroy(s_minutes_layer);
   text_layer_destroy(s_date_layer);
+  fonts_unload_custom_font(s_time_font);
+  fonts_unload_custom_font(s_date_font);
 }
 
 static void init() {

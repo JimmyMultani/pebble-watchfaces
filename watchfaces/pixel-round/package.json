@@ -21,7 +21,27 @@
     },
     "messageKeys": [],
     "resources": {
-      "media": []
+      "media": [
+        {
+          "type": "font",
+          "name": "FONT_VISITOR_TT1_112",
+          "file": "fonts/VisitorTT1.ttf",
+          "pixelHeight": 112,
+          "characterRegex": "[0-9]"
+        },
+        {
+          "type": "font",
+          "name": "FONT_VISITOR_TT1_32",
+          "file": "fonts/VisitorTT1.ttf",
+          "pixelHeight": 32
+        },
+        {
+          "type": "font",
+          "name": "FONT_VISITOR_TT1_24",
+          "file": "fonts/VisitorTT1.ttf",
+          "pixelHeight": 24
+        }
+      ]
     }
   }
 }

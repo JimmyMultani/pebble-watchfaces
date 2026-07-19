@@ -6,13 +6,10 @@
     "pebble-app"
   ],
   "private": true,
-  "dependencies": {
-    "@rebble/clay": "^1.0.10"
-  },
+  "dependencies": {},
   "pebble": {
     "displayName": "pixel-round",
     "uuid": "97ddf99c-b8c7-4a9d-a106-dc9284535a73",
-    "projectType": "moddable",
     "sdkVersion": "3",
     "enableMultiJS": true,
     "targetPlatforms": [
@@ -22,19 +19,7 @@
     "watchapp": {
       "watchface": true
     },
-    "capabilities": [
-      "location",
-      "configurable"
-    ],
-    "messageKeys": [
-      "showSteps",
-      "showHeartRate",
-      "showWeather",
-      "weatherUseFahrenheit",
-      "weatherTemp",
-      "weatherIconIndex",
-      "requestWeatherUpdate"
-    ],
+    "messageKeys": [],
     "resources": {
       "media": []
     }

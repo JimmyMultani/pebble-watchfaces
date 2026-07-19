@@ -6,7 +6,9 @@
     "pebble-app"
   ],
   "private": true,
-  "dependencies": {},
+  "dependencies": {
+    "@rebble/clay": "^1.0.10"
+  },
   "pebble": {
     "displayName": "pixel-round",
     "uuid": "97ddf99c-b8c7-4a9d-a106-dc9284535a73",
@@ -19,7 +21,19 @@
     "watchapp": {
       "watchface": true
     },
-    "messageKeys": [],
+    "capabilities": [
+      "location",
+      "configurable"
+    ],
+    "messageKeys": [
+      "showSteps",
+      "showHeartRate",
+      "showWeather",
+      "weatherUseFahrenheit",
+      "weatherTemp",
+      "weatherIconIndex",
+      "requestWeatherUpdate"
+    ],
     "resources": {
       "media": [
         {
@@ -40,6 +54,12 @@
           "name": "FONT_VISITOR_TT1_24",
           "file": "fonts/VisitorTT1.ttf",
           "pixelHeight": 24
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_WEATHER_ICONS",
+          "file": "images/weather-icons.png",
+          "memoryFormat": "8Bit"
         }
       ]
     }

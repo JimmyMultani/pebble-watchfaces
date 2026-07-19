@@ -25,6 +25,40 @@ It also means `health_service_*` (steps/heart rate) is directly callable
 from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
 #4's closing comment for why that wall exists).
 
+### Classic SDK gotchas found migrating pixel-round
+
+- **Custom font resources have a max glyph size** (`MAX_FONT_GLYPH_SIZE`,
+  256–512 depending on platform) — a full-character-set TTF at a large
+  `pixelHeight` (e.g. 112px, used for `pixel-round`'s time digits) fails the
+  build with `Exception: Glyph too large!` on whichever character happens to
+  be widest. Fix: add `"characterRegex"` to the font resource entry to
+  restrict it to only the characters actually used at that size (e.g.
+  `"[0-9]"` for a digits-only display) — no need for the full Basic Latin
+  block if the font's only ever showing digits.
+- **Bitmap resources need hard (binary) alpha, not antialiased/soft alpha**.
+  A PNG with genuine antialiased edges (partial alpha values, or RGB values
+  that don't match the intended alpha channel 1:1) comes back visibly
+  corrupted/garbled after Pebble's own PNG→pbl-png resource conversion —
+  confirmed by rendering the raw converted bitmap and comparing to the
+  source file (which looked fine on its own via PIL/`sips`). This isn't
+  about `memoryFormat` — explicitly setting `"8Bit"` didn't help. The fix
+  that worked: threshold every pixel to either fully opaque
+  (255,255,255,255) or fully transparent (0,0,0,0) before declaring it as a
+  bitmap resource (a hard cutoff at alpha ≥ 128, via Pillow). This bit
+  `pixel-round`'s weather icon sprite, which was originally built for the
+  Alloy/Moddable `commodetto`/RLE pipeline (a different renderer with
+  different expectations around alpha) and carried over its antialiased
+  edges unchanged.
+- The waf incremental-build staleness note lower in this file (skipping
+  recompiling `src/c/*.c` after an edit) also applies to config-level
+  changes on the classic SDK — e.g. adding entries to `messageKeys` or
+  `resources` in `package.json` without a `pebble clean` first can leave
+  `build/include/message_keys.auto.h` stale (empty/outdated `MESSAGE_KEY_*`
+  declarations) even though the `.c` definitions file regenerates
+  correctly, causing `'MESSAGE_KEY_X' undeclared` compile errors that look
+  like a config mistake. Run `pebble clean` after any `package.json`
+  `pebble` block change, not just C source changes.
+
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 
 The notes below were hard-won debugging `pixel-round`'s original Alloy

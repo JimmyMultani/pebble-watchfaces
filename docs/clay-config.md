@@ -45,52 +45,36 @@ Clay auto-handles the `showConfiguration`/`webviewclosed` events, so no
 manual `Pebble.addEventListener` wiring is needed for the config webview
 itself.
 
-## 6. Wire up the watch-side (embeddedjs)
+## 6. Wire up the watch-side (C)
 
-Receive settings via `pebble/message`'s `Message` class, and store them in a
-**bare top-level `Map`**, mutated directly inside `onReadable` — see the
-gotcha in the top-level `CLAUDE.md` for why this specific shape is required
-on this SDK build (no wrapping closure/factory around the `Map`).
+Register an inbox-received handler **before** calling `app_message_open()`,
+and read each setting via `dict_find(iterator, MESSAGE_KEY_<name>)` — the
+`MESSAGE_KEY_*` constants are generated automatically from `messageKeys` in
+`package.json` (declared as plain `extern uint32_t` globals, no extra
+`#include` needed beyond `<pebble.h>`). See `main.c`'s
+`inbox_received_callback` for the pattern:
 
-Give the `Map`'s internal keys different names than the wire `messageKey`s
-(e.g. `showSteps` on the wire, `stepsVisible` internally — see `main.js`).
-The native crash this SDK build is prone to (see the `CLAUDE.md` gotcha) has
-only ever been observed when an in-scope identifier's name exactly matches
-an entry in `Message`'s `keys` array; keeping the names distinct sidesteps
-that regardless of which storage shape you use. This also means plain
-`localStorage` (as used in
-[coredevices/alloy-watchface-tutorial](https://github.com/coredevices/alloy-watchface-tutorial))
-is fine here too, as long as its property names don't collide with the wire
-keys — the `Map` isn't required, it's just what this repo already uses.
-
-**This applies to every object in the module, not just the settings store.**
-`pixel-round` briefly shipped a `MESSAGE_KEY_TO_SETTING` lookup table (wire
-key → internal key) as a plain object literal, with `Message`'s `keys` array
-derived from `Object.keys(MESSAGE_KEY_TO_SETTING)`. That guarantees the
-object's own property names exactly match the `keys` array — the precise
-collision the gotcha describes — and it reproduced the native crash
-(observed as `gabbro` boot-looping in the emulator, `pebble install`
-succeeding but the connection dying moments later). The fix was making that
-lookup table a `Map` too:
-
-```js
-const MESSAGE_KEY_TO_SETTING = new Map([
-  ['showSteps', 'stepsVisible'],
-  ['showHeartRate', 'heartRateVisible'],
-]);
-// ...
-keys: Array.from(MESSAGE_KEY_TO_SETTING.keys()),
-// ...
-const settingKey = MESSAGE_KEY_TO_SETTING.get(messageKey);
+```c
+static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
+  Tuple *weather_visible_tuple = dict_find(iterator, MESSAGE_KEY_showWeather);
+  if (weather_visible_tuple) {
+    s_weather_visible = weather_visible_tuple->value->int32 != 0;
+  }
+  // ... one `if (tuple) { ... }` block per setting; Clay always sends the
+  // full settings dict on save, but treat each key as optional anyway.
+}
 ```
 
-If you add a second lookup table, translation map, or any other structure
-that shares property names with the wire `messageKey`s, make it a `Map` too.
+If a setting affects layer visibility or content, update it directly in the
+same pass (e.g. `layer_set_hidden(...)`) — there's no analogue of Alloy's
+"rebuild the module" step needed here, since layers are mutated in place.
 
-If a setting affects how a render module is constructed (e.g. a layout
-parameter baked in at creation time), rebuild the affected modules inside
-`onReadable` after updating the `Map`, rather than trying to mutate an
-already-constructed module in place — see `buildCompositor()` in `main.js`.
+### Historical note (Alloy/Moddable)
+
+This section covered `pebble/message`'s `Message` class and a `Map`-based
+settings store when `pixel-round` was an Alloy project — see the
+`CLAUDE.md` "Pebble Alloy / Moddable SDK gotchas" section (kept for
+historical reference) if a future watchface deliberately chooses Alloy.
 
 ## Watch out for: numeric type coercion
 

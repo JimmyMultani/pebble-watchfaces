@@ -2,23 +2,39 @@
 
 #define WEATHER_ICON_SIZE 24
 #define WEATHER_ICON_COUNT 8
-#define WEATHER_FONT_HEIGHT 24
+#define STEPS_ICON_SIZE 24
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
+#define BADGE_PADDING 5
+#define BRACKET_LEG 6
+#define TIME_ROW_HEIGHT 120
+
+// Calibrated per-platform Y offsets for the 120px-tall time row frames (see
+// CLAUDE.md's "Classic SDK gotchas" — Visitor TT1 at 112px renders its
+// glyph well below a box's top edge, an empirically-measured font-metrics
+// quirk, not a bug). Re-measure via a screenshot pixel-scan if the font,
+// row height, or row count changes.
+#if defined(PBL_ROUND)
+#define TIME_ROW1_TOP 11
+#define TIME_ROW2_TOP 82
+#define DATE_ROW_TOP 17
+#else
+#define TIME_ROW1_TOP -7
+#define TIME_ROW2_TOP 67
+#define DATE_ROW_TOP 1
+#endif
 
 static Window *s_main_window;
-static TextLayer *s_hours_layer;
-static TextLayer *s_minutes_layer;
-static TextLayer *s_date_layer;
-static TextLayer *s_weather_temp_layer;
-static BitmapLayer *s_weather_icon_layer;
+static Layer *s_canvas_layer;
 static GFont s_time_font;
 static GFont s_date_font;
-static GFont s_weather_font;
+static GFont s_small_font;
 static GBitmap *s_weather_icons_bitmap;
 static GBitmap *s_weather_icon_bitmap;
+static GBitmap *s_steps_icon_bitmap;
 
 static bool s_weather_visible = true;
+static bool s_steps_visible = true;
 static bool s_use_fahrenheit = false;
 static int32_t s_weather_temp = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
@@ -28,21 +44,110 @@ static const char *MONTH_ABBR[] = {
   "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 };
 
-static void request_weather_update() {
-  DictionaryIterator *iter;
-  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
-  dict_write_uint8(iter, MESSAGE_KEY_requestWeatherUpdate, s_use_fahrenheit ? 1 : 0);
-  app_message_outbox_send();
+// ============================================================================
+// Round-safe area math — ported from the pre-migration Alloy roundSafeArea.js
+// ============================================================================
+
+typedef struct {
+  int16_t center_x;
+  int16_t center_y;
+  int16_t safe_radius;
+} SafeArea;
+
+static SafeArea safe_area_for(GRect bounds) {
+  int16_t half_min = (bounds.size.w < bounds.size.h ? bounds.size.w : bounds.size.h) / 2;
+  SafeArea area = {
+    .center_x = bounds.size.w / 2,
+    .center_y = bounds.size.h / 2,
+    .safe_radius = half_min - SAFE_AREA_MARGIN,
+  };
+  return area;
 }
 
-static void update_weather_layers() {
-  if (!s_weather_visible) {
-    layer_set_hidden(bitmap_layer_get_layer(s_weather_icon_layer), true);
-    layer_set_hidden(text_layer_get_layer(s_weather_temp_layer), true);
-    return;
+// ============================================================================
+// Drawing helpers
+// ============================================================================
+
+static void draw_corner_brackets(GContext *ctx, GRect box) {
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  graphics_context_set_stroke_width(ctx, 1);
+
+  int16_t x0 = box.origin.x, y0 = box.origin.y;
+  int16_t x1 = box.origin.x + box.size.w, y1 = box.origin.y + box.size.h;
+
+  // Top-left
+  graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x0 + BRACKET_LEG, y0));
+  graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x0, y0 + BRACKET_LEG));
+  // Top-right
+  graphics_draw_line(ctx, GPoint(x1, y0), GPoint(x1 - BRACKET_LEG, y0));
+  graphics_draw_line(ctx, GPoint(x1, y0), GPoint(x1, y0 + BRACKET_LEG));
+  // Bottom-left
+  graphics_draw_line(ctx, GPoint(x0, y1), GPoint(x0 + BRACKET_LEG, y1));
+  graphics_draw_line(ctx, GPoint(x0, y1), GPoint(x0, y1 - BRACKET_LEG));
+  // Bottom-right
+  graphics_draw_line(ctx, GPoint(x1, y1), GPoint(x1 - BRACKET_LEG, y1));
+  graphics_draw_line(ctx, GPoint(x1, y1), GPoint(x1, y1 - BRACKET_LEG));
+}
+
+static void draw_date(GContext *ctx, GRect bounds) {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+
+  static char buf[16];
+  snprintf(buf, sizeof(buf), "%s %02d", MONTH_ABBR[t->tm_mon], t->tm_mday);
+
+  graphics_context_set_text_color(ctx, GColorWhite);
+  GRect frame = GRect(0, DATE_ROW_TOP, bounds.size.w, 34);
+  graphics_draw_text(ctx, buf, s_date_font, frame, GTextOverflowModeFill,
+                      GTextAlignmentCenter, NULL);
+}
+
+static void draw_time(GContext *ctx, GRect bounds) {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+
+  static char hours[4];
+  static char minutes[4];
+  strftime(hours, sizeof(hours), "%H", t);
+  strftime(minutes, sizeof(minutes), "%M", t);
+
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, hours, s_time_font,
+                      GRect(0, TIME_ROW1_TOP, bounds.size.w, TIME_ROW_HEIGHT),
+                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, minutes, s_time_font,
+                      GRect(0, TIME_ROW2_TOP, bounds.size.w, TIME_ROW_HEIGHT),
+                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
+// Right-side narrow badge: weather icon above temperature, framed by corner
+// brackets. Centered in the gap between the time block's (measured) right
+// edge and the safe circle's right edge, at the screen's true vertical
+// center — where the inscribed circle is at its widest.
+static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
+  if (!s_weather_visible) return;
+
+  GSize widest_digits = graphics_text_layout_get_content_size(
+      "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+  int16_t time_block_right_edge = area.center_x + widest_digits.w / 2;
+  int16_t safe_right_edge = area.center_x + area.safe_radius;
+  int16_t column_center_x = (time_block_right_edge + safe_right_edge) / 2;
+
+  static char temp_buf[16];
+  if (s_weather_temp == NO_TEMP_READING) {
+    snprintf(temp_buf, sizeof(temp_buf), "..");
+  } else {
+    snprintf(temp_buf, sizeof(temp_buf), "%d%s%s", (int)s_weather_temp, "\xc2\xb0",
+             s_use_fahrenheit ? "F" : "C");
   }
-  layer_set_hidden(bitmap_layer_get_layer(s_weather_icon_layer), false);
-  layer_set_hidden(text_layer_get_layer(s_weather_temp_layer), false);
+  GSize temp_size = graphics_text_layout_get_content_size(
+      temp_buf, s_small_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+
+  int16_t content_width = WEATHER_ICON_SIZE > temp_size.w ? WEATHER_ICON_SIZE : temp_size.w;
+  int16_t content_height = WEATHER_ICON_SIZE + 2 + temp_size.h;
+  int16_t content_top = area.center_y - content_height / 2;
 
   if (s_weather_icon_bitmap) {
     gbitmap_destroy(s_weather_icon_bitmap);
@@ -50,46 +155,87 @@ static void update_weather_layers() {
   s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
       s_weather_icons_bitmap,
       GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
-  bitmap_layer_set_bitmap(s_weather_icon_layer, s_weather_icon_bitmap);
+  graphics_context_set_compositing_mode(ctx, GCompOpSet);
+  graphics_draw_bitmap_in_rect(
+      ctx, s_weather_icon_bitmap,
+      GRect(column_center_x - WEATHER_ICON_SIZE / 2, content_top, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
 
-  static char s_temp_buffer[16];
-  if (s_weather_temp == NO_TEMP_READING) {
-    snprintf(s_temp_buffer, sizeof(s_temp_buffer), "Loading" "\xe2\x80\xa6");
-  } else {
-    snprintf(s_temp_buffer, sizeof(s_temp_buffer), "%d%s%s", (int)s_weather_temp,
-             "\xc2\xb0", s_use_fahrenheit ? "F" : "C");
-  }
-  text_layer_set_text(s_weather_temp_layer, s_temp_buffer);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(
+      ctx, temp_buf, s_small_font,
+      GRect(column_center_x - content_width / 2 - 10, content_top + WEATHER_ICON_SIZE + 2, content_width + 20, temp_size.h + 6),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+
+  GRect badge_box = GRect(
+      column_center_x - content_width / 2 - BADGE_PADDING,
+      content_top - BADGE_PADDING,
+      content_width + 2 * BADGE_PADDING,
+      content_height + 2 * BADGE_PADDING);
+  draw_corner_brackets(ctx, badge_box);
 }
 
-static void update_time() {
-  time_t temp = time(NULL);
-  struct tm *tick_time = localtime(&temp);
+// Bottom wide row: steps icon + placeholder value, side by side as one
+// centered unit. Inert until a real data source exists (issue #2/#4).
+static void draw_steps_row(GContext *ctx, GRect bounds, SafeArea area) {
+  if (!s_steps_visible) return;
 
-  static char s_hours_buffer[4];
-  static char s_minutes_buffer[4];
-  strftime(s_hours_buffer, sizeof(s_hours_buffer), "%H", tick_time);
-  strftime(s_minutes_buffer, sizeof(s_minutes_buffer), "%M", tick_time);
-  text_layer_set_text(s_hours_layer, s_hours_buffer);
-  text_layer_set_text(s_minutes_layer, s_minutes_buffer);
+  static const char *value = "-- steps";
+  GSize text_size = graphics_text_layout_get_content_size(
+      value, s_small_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentLeft);
 
-  static char s_date_buffer[16];
-  snprintf(s_date_buffer, sizeof(s_date_buffer), "%s %02d",
-           MONTH_ABBR[tick_time->tm_mon], tick_time->tm_mday);
-  text_layer_set_text(s_date_layer, s_date_buffer);
+  int16_t gap = 6;
+  int16_t total_width = STEPS_ICON_SIZE + gap + text_size.w;
+  int16_t row_bottom_margin = 14;
+  int16_t row_top = bounds.size.h - row_bottom_margin - STEPS_ICON_SIZE;
+  int16_t start_x = area.center_x - total_width / 2;
+
+  graphics_context_set_compositing_mode(ctx, GCompOpSet);
+  graphics_draw_bitmap_in_rect(ctx, s_steps_icon_bitmap,
+                               GRect(start_x, row_top, STEPS_ICON_SIZE, STEPS_ICON_SIZE));
+
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(
+      ctx, value, s_small_font,
+      GRect(start_x + STEPS_ICON_SIZE + gap, row_top - 2, text_size.w + 10, STEPS_ICON_SIZE + 4),
+      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
-static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
-  update_time();
-  if (tick_time->tm_min == 0) {
-    request_weather_update();
-  }
+static void canvas_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+  SafeArea area = safe_area_for(bounds);
+
+  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+
+  draw_date(ctx, bounds);
+  draw_time(ctx, bounds);
+  draw_weather_badge(ctx, bounds, area);
+  draw_steps_row(ctx, bounds, area);
+  // Left narrow slot intentionally left empty — reserved for a future
+  // complication (e.g. battery).
+}
+
+// ============================================================================
+// AppMessage / settings
+// ============================================================================
+
+static void request_weather_update() {
+  DictionaryIterator *iter;
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
+  dict_write_uint8(iter, MESSAGE_KEY_requestWeatherUpdate, s_use_fahrenheit ? 1 : 0);
+  app_message_outbox_send();
 }
 
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   Tuple *weather_visible_tuple = dict_find(iterator, MESSAGE_KEY_showWeather);
   if (weather_visible_tuple) {
     s_weather_visible = weather_visible_tuple->value->int32 != 0;
+  }
+
+  Tuple *steps_visible_tuple = dict_find(iterator, MESSAGE_KEY_showSteps);
+  if (steps_visible_tuple) {
+    s_steps_visible = steps_visible_tuple->value->int32 != 0;
   }
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
@@ -110,10 +256,9 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     }
   }
 
-  // showSteps/showHeartRate are accepted but currently inert — no
-  // steps/heart-rate module exists yet (tracked separately in issue #2).
+  // showHeartRate is accepted but has no visual slot — settings-only for now.
 
-  update_weather_layers();
+  layer_mark_dirty(s_canvas_layer);
 }
 
 static void inbox_dropped_callback(AppMessageResult reason, void *context) {
@@ -124,14 +269,20 @@ static void outbox_failed_callback(DictionaryIterator *iterator, AppMessageResul
   APP_LOG(APP_LOG_LEVEL_ERROR, "AppMessage outbox failed: %d", reason);
 }
 
-static TextLayer *create_centered_text_layer(GRect frame, GFont font) {
-  TextLayer *layer = text_layer_create(frame);
-  text_layer_set_background_color(layer, GColorClear);
-  text_layer_set_text_color(layer, GColorWhite);
-  text_layer_set_font(layer, font);
-  text_layer_set_text_alignment(layer, GTextAlignmentCenter);
-  return layer;
+// ============================================================================
+// Time handling
+// ============================================================================
+
+static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  layer_mark_dirty(s_canvas_layer);
+  if (tick_time->tm_min == 0) {
+    request_weather_update();
+  }
 }
+
+// ============================================================================
+// Window lifecycle
+// ============================================================================
 
 static void main_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
@@ -139,73 +290,26 @@ static void main_window_load(Window *window) {
 
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_112));
   s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
-  s_weather_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
-
-  // Stacked HH / MM rows, tightly centered around the screen's true
-  // vertical center — mirrors the two-row layout the original Alloy
-  // timeModule.js used. These Y offsets were re-measured via screenshot
-  // pixel-bbox against the pre-migration Alloy screenshot: at this
-  // 120px-tall frame height, the Visitor TT1 112px font renders its glyph
-  // ~56px below the frame's top edge (a fixed rendering-metrics offset,
-  // confirmed identical on both platforms), so the frame top has to sit
-  // well above where the digit itself should start.
-  s_hours_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(10, -9), bounds.size.w, 120), s_time_font);
-  s_minutes_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(81, 65), bounds.size.w, 120), s_time_font);
-  s_date_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(17, 1), bounds.size.w, 34), s_date_font);
-
-  // Weather column: centered in the gap between the time block's right
-  // edge and the round-safe area's right edge. The time block's width is
-  // computed once from a worst-case ("88") digit pair rather than the
-  // current digits — a static, conservative stand-in for the original
-  // Alloy version's per-frame getTextWidth measurement, erring toward
-  // more gap rather than overlap.
-  GSize widest_digits_size = graphics_text_layout_get_content_size(
-      "88", s_time_font, GRect(0, 0, bounds.size.w, 120), GTextOverflowModeWordWrap, GTextAlignmentCenter);
-  int16_t center_x = bounds.size.w / 2;
-  int16_t center_y = bounds.size.h / 2;
-  int16_t safe_radius = (bounds.size.w < bounds.size.h ? bounds.size.w : bounds.size.h) / 2 - SAFE_AREA_MARGIN;
-  int16_t time_block_right_edge = center_x + widest_digits_size.w / 2;
-  int16_t safe_right_edge = center_x + safe_radius;
-  int16_t weather_column_center_x = (time_block_right_edge + safe_right_edge) / 2;
-
-  int16_t weather_block_height = WEATHER_ICON_SIZE + 4 + WEATHER_FONT_HEIGHT;
-  int16_t weather_icon_y = center_y - weather_block_height / 2;
-  int16_t weather_text_y = weather_icon_y + WEATHER_ICON_SIZE + 4;
+  s_small_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
 
   s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
-  s_weather_icon_layer = bitmap_layer_create(
-      GRect(weather_column_center_x - WEATHER_ICON_SIZE / 2, weather_icon_y, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
-  bitmap_layer_set_compositing_mode(s_weather_icon_layer, GCompOpSet);
+  s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
 
-  int16_t weather_text_width = safe_radius * 2;
-  s_weather_temp_layer = create_centered_text_layer(
-      GRect(weather_column_center_x - weather_text_width / 2, weather_text_y, weather_text_width, 30), s_weather_font);
-
-  layer_add_child(window_layer, text_layer_get_layer(s_date_layer));
-  layer_add_child(window_layer, text_layer_get_layer(s_hours_layer));
-  layer_add_child(window_layer, text_layer_get_layer(s_minutes_layer));
-  layer_add_child(window_layer, bitmap_layer_get_layer(s_weather_icon_layer));
-  layer_add_child(window_layer, text_layer_get_layer(s_weather_temp_layer));
-
-  update_weather_layers();
+  s_canvas_layer = layer_create(bounds);
+  layer_set_update_proc(s_canvas_layer, canvas_update_proc);
+  layer_add_child(window_layer, s_canvas_layer);
 }
 
 static void main_window_unload(Window *window) {
-  text_layer_destroy(s_hours_layer);
-  text_layer_destroy(s_minutes_layer);
-  text_layer_destroy(s_date_layer);
-  text_layer_destroy(s_weather_temp_layer);
-  bitmap_layer_destroy(s_weather_icon_layer);
+  layer_destroy(s_canvas_layer);
   if (s_weather_icon_bitmap) {
     gbitmap_destroy(s_weather_icon_bitmap);
   }
   gbitmap_destroy(s_weather_icons_bitmap);
+  gbitmap_destroy(s_steps_icon_bitmap);
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_date_font);
-  fonts_unload_custom_font(s_weather_font);
+  fonts_unload_custom_font(s_small_font);
 }
 
 static void init() {
@@ -217,7 +321,6 @@ static void init() {
   });
   window_stack_push(s_main_window, true);
 
-  update_time();
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
 
   app_message_register_inbox_received(inbox_received_callback);

@@ -60,6 +60,12 @@
           "name": "IMAGE_WEATHER_ICONS",
           "file": "images/weather-icons.png",
           "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_STEPS_ICON",
+          "file": "images/steps-icon.png",
+          "memoryFormat": "8Bit"
         }
       ]
     }

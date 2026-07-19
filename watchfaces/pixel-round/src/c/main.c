@@ -141,15 +141,20 @@ static void main_window_load(Window *window) {
   s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
   s_weather_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
 
-  // Stacked HH / MM rows, roughly centered vertically — mirrors the
-  // two-row layout the original Alloy timeModule.js used, now with the
-  // real Visitor TT1 pixel font instead of a system font.
+  // Stacked HH / MM rows, tightly centered around the screen's true
+  // vertical center — mirrors the two-row layout the original Alloy
+  // timeModule.js used. These Y offsets were re-measured via screenshot
+  // pixel-bbox against the pre-migration Alloy screenshot: at this
+  // 120px-tall frame height, the Visitor TT1 112px font renders its glyph
+  // ~56px below the frame's top edge (a fixed rendering-metrics offset,
+  // confirmed identical on both platforms), so the frame top has to sit
+  // well above where the digit itself should start.
   s_hours_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(38, 32), bounds.size.w, 120), s_time_font);
+      GRect(0, PBL_IF_ROUND_ELSE(10, -9), bounds.size.w, 120), s_time_font);
   s_minutes_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(122, 116), bounds.size.w, 120), s_time_font);
+      GRect(0, PBL_IF_ROUND_ELSE(81, 65), bounds.size.w, 120), s_time_font);
   s_date_layer = create_centered_text_layer(
-      GRect(0, PBL_IF_ROUND_ELSE(10, 4), bounds.size.w, 34), s_date_font);
+      GRect(0, PBL_IF_ROUND_ELSE(17, 1), bounds.size.w, 34), s_date_font);
 
   // Weather column: centered in the gap between the time block's right
   // edge and the round-safe area's right edge. The time block's width is

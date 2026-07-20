@@ -58,6 +58,33 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   correctly, causing `'MESSAGE_KEY_X' undeclared` compile errors that look
   like a config mistake. Run `pebble clean` after any `package.json`
   `pebble` block change, not just C source changes.
+- **The emulator's synthetic health-data injection (`pebble emu-steps
+  <count>`, `pebble emu-heart-rate <bpm>`) doesn't propagate to
+  `health_service_*` reads**, at least on this pinned SDK/`pebble-tool`
+  combination (SDK 4.17, `pebble-tool` v5.0.39). Confirmed via
+  `pixel-round`'s real step-counter wiring (issue #2): the command exits
+  with no error, `health_service_metric_accessible()` correctly reports
+  `HealthServiceAccessibilityMaskAvailable` throughout, but
+  `health_service_sum_today(HealthMetricStepCount)` and
+  `health_service_peek_current_value(HealthMetricHeartRateBPM)` both stay
+  `0` no matter how long simulated time is advanced afterward (tried up to
+  a 20-minute jump via `pebble emu-set-time`) — ruling out a lag/aggregation
+  delay. The bundled firmware (`.../gabbro/qemu/qemu_micro_flash.bin`)
+  does contain `activity_test_set_steps_history`/`activity_test_*` debug
+  symbols, suggesting the actual test-data hook is a different, currently
+  unwired mechanism, not the `QEMU_PROTOCOL_HEALTH_METRIC`/`_HEART_RATE`
+  packets `pebble-tool` sends. Also note capability declaration
+  (`"health"` in `package.json`) doesn't gate emulator-side accessibility
+  either — `health_service_metric_accessible()` reported `Available` even
+  with `"health"` removed from `capabilities` and a fresh
+  `pebble wipe`/reinstall, so permission-style gating isn't emulator-testable
+  here (same as `"location"`'s behavior for weather). Real step/heart-rate
+  values should still work correctly on physical hardware — this only
+  affects local emulator verification. When wiring a `health_service_*`
+  feature, verify what you *can* here (capability compiles and runs
+  without crashing, the accessibility check branches correctly, the
+  fallback path renders), and call out in the PR that live-value display
+  is unverified pending a real device.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

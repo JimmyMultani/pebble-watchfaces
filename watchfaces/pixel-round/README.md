@@ -53,10 +53,19 @@ count changes.
 
 This watchface has a phone-side settings webview built with
 [Clay](https://github.com/pebble-dev/clay), covering the steps row's
-visibility (currently a static "-- steps" placeholder — no real data source
-yet, see issue #2), heart rate (settings-only, no visual slot), and weather
+visibility, heart rate (settings-only, no visual slot), and weather
 visibility/Fahrenheit toggles. See the repo's
 [docs/clay-config.md](../../docs/clay-config.md) for how this is wired up.
+
+## Steps
+
+The steps row shows today's step count straight from the watch's own
+`health_service_sum_today(HealthMetricStepCount)` — no phone-side code
+needed, since the classic C SDK can call `health_service_*` directly (unlike
+the pre-migration Alloy build, see issue #4). Falls back to a "-- steps"
+placeholder if `health_service_metric_accessible()` reports the data isn't
+available (no permission granted, or unsupported). Requires the `"health"`
+capability in `package.json`.
 
 ## Weather
 

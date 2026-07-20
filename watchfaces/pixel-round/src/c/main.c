@@ -5,6 +5,7 @@
 #define STEPS_ICON_SIZE 24
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
+#define NO_STEPS_READING INT32_MIN
 #define BADGE_PADDING 5
 #define BRACKET_LEG 6
 #define TIME_ROW_HEIGHT 120
@@ -38,6 +39,7 @@ static bool s_steps_visible = true;
 static bool s_use_fahrenheit = false;
 static int32_t s_weather_temp = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
+static int32_t s_steps_count = NO_STEPS_READING;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -174,12 +176,18 @@ static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
   draw_corner_brackets(ctx, badge_box);
 }
 
-// Bottom wide row: steps icon + placeholder value, side by side as one
-// centered unit. Inert until a real data source exists (issue #2/#4).
+// Bottom wide row: steps icon + today's step count from health_service,
+// side by side as one centered unit. Falls back to a placeholder if health
+// data isn't accessible (no permission granted, or unsupported).
 static void draw_steps_row(GContext *ctx, GRect bounds, SafeArea area) {
   if (!s_steps_visible) return;
 
-  static const char *value = "-- steps";
+  static char value[24];
+  if (s_steps_count == NO_STEPS_READING) {
+    snprintf(value, sizeof(value), "-- steps");
+  } else {
+    snprintf(value, sizeof(value), "%d steps", (int)s_steps_count);
+  }
   GSize text_size = graphics_text_layout_get_content_size(
       value, s_small_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentLeft);
@@ -270,10 +278,32 @@ static void outbox_failed_callback(DictionaryIterator *iterator, AppMessageResul
 }
 
 // ============================================================================
+// Health
+// ============================================================================
+
+static void update_steps_data() {
+  time_t start = time_start_of_today();
+  time_t end = time(NULL);
+  HealthServiceAccessibilityMask mask =
+      health_service_metric_accessible(HealthMetricStepCount, start, end);
+  if (mask & HealthServiceAccessibilityMaskAvailable) {
+    s_steps_count = health_service_sum_today(HealthMetricStepCount);
+  } else {
+    s_steps_count = NO_STEPS_READING;
+  }
+}
+
+static void health_handler(HealthEventType event, void *context) {
+  update_steps_data();
+  layer_mark_dirty(s_canvas_layer);
+}
+
+// ============================================================================
 // Time handling
 // ============================================================================
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  update_steps_data();
   layer_mark_dirty(s_canvas_layer);
   if (tick_time->tm_min == 0) {
     request_weather_update();
@@ -329,9 +359,13 @@ static void init() {
   app_message_open(128, 128);
 
   request_weather_update();
+
+  health_service_events_subscribe(health_handler, NULL);
+  update_steps_data();
 }
 
 static void deinit() {
+  health_service_events_unsubscribe();
   window_destroy(s_main_window);
 }
 

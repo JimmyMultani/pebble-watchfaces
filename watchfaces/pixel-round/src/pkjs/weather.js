@@ -1,12 +1,10 @@
 // All weather fetching/parsing/icon-mapping happens here on the phone side —
 // the watch only ever receives two small integers (weatherTemp,
-// weatherIconIndex) over AppMessage. See the note in
-// src/embeddedjs/main.js and CLAUDE.md for why: the watch's XS heap can't
-// afford Location/fetch()/JSON.parse running on-device alongside its
-// existing font/time/date pipeline, confirmed via extensive bisection.
-// Pattern follows freakified/TimeStylePebble's proven pkjs-side approach.
+// weatherIconIndex) over AppMessage. This pattern (rather than fetching on
+// the watch) follows freakified/TimeStylePebble and coredevices'
+// weather-watchface template.
 
-// weather-icons.png cell order — must match src/embeddedjs/main.js.
+// weather-icons.png cell order — must match src/c/main.c.
 var ICON_SUNNY = 0;
 var ICON_PARTLY_CLOUDY = 1;
 var ICON_CLOUDY = 2;

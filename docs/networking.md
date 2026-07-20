@@ -1,23 +1,22 @@
 # Networking from a watchface
 
-Two patterns exist for getting network data (e.g. weather) onto a watchface.
-**Prefer the phone-side pattern below** — it's what `pixel-round` actually
-uses, and it's the only one confirmed to work once a watchface's XS heap is
-already under pressure from fonts/modules (see the heap-ceiling gotcha in the
-top-level `CLAUDE.md`).
-
-## Preferred: fetch on the phone (pkjs), push only the result to the watch
+Classic Pebble hardware has no on-watch internet access at all — the only
+option is fetching on the phone (PebbleKit JS) and relaying the result to
+the watch over `AppMessage`. This isn't a workaround, it's the only pattern
+that exists on this SDK.
 
 Reference implementation: `watchfaces/pixel-round` (`src/pkjs/weather.js` +
-`src/embeddedjs/main.js`), following the same approach as
-[freakified/TimeStylePebble](https://github.com/freakified/TimeStylePebble).
+`src/c/main.c`), following the same approach as
+[freakified/TimeStylePebble](https://github.com/freakified/TimeStylePebble)
+and the vendored skill's `templates/weather-watchface.c` /
+`templates/pkjs-weather.js`.
+
+## Phone side: fetch, parse, map to a small result
 
 Do the network request, JSON parsing, and any data-to-icon/category mapping
 entirely in `src/pkjs/*.js` — plain phone-side JavaScript, `XMLHttpRequest`,
-`navigator.geolocation`, ordinary `switch` statements — none of it runs on
-the watch, so none of it is bound by the watch's XS heap. Then push only the
-small, final result (a couple of integers) to the watch over the same
-`pebble/message` `Message` channel already used for Clay settings.
+`navigator.geolocation`, ordinary `switch` statements. Then push only the
+small, final result (a couple of integers) to the watch over `AppMessage`.
 
 ```js
 // src/pkjs/weather.js
@@ -46,58 +45,27 @@ function updateWeather(useFahrenheit) {
 module.exports.updateWeather = updateWeather;
 ```
 
-The watch side (`main.js`) has the `weatherTemp`/`weatherIconIndex` message
-keys registered on its existing `Message` instance right alongside the Clay
-setting keys (`MESSAGE_KEY_TO_SETTING`), and just stores whatever arrives —
-no `fetch()`, no `Location`, no `JSON.parse`, no icon-mapping logic on the
-watch at all. To ask the phone for a refresh (e.g. on `watch.hourchange`),
-`write()` a small message back:
+## Watch side: register keys, read the result, ask for refreshes
 
-```js
-message.write(new Map([['requestWeatherUpdate', settings.get('weatherUseFahrenheit') ? 1 : 0]]));
+The watch (`main.c`) registers `weatherTemp`/`weatherIconIndex` as
+`messageKeys` in `package.json` right alongside the Clay setting keys, and
+just reads whatever arrives via `dict_find` in its inbox-received callback —
+no fetch/parsing/icon-mapping logic on the watch at all (see
+[docs/clay-config.md](clay-config.md) for the full AppMessage wiring
+pattern). To ask the phone for a refresh (e.g. on the hour), send a small
+message back:
+
+```c
+static void request_weather_update() {
+  DictionaryIterator *iter;
+  if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
+  dict_write_uint8(iter, MESSAGE_KEY_requestWeatherUpdate, s_use_fahrenheit ? 1 : 0);
+  app_message_outbox_send();
+}
 ```
 
 ...and have `pkjs`'s `'appmessage'` listener treat any incoming message from
-the watch as a refresh request. Note: `message.write()` throws if the
-channel isn't writable yet (e.g. right at startup) — guard it with an
-`onWritable` callback and a pending-request flag rather than a bare
-try/once call; see `main.js`.
-
-**Why not fetch() directly on the watch:** it was tried first for
-`pixel-round`'s weather feature (issue #3) and reliably hit
-`xsPlatform.c fxAbort memory full`, even after: dropping `URL`/
-`URLSearchParams` for plain string concatenation, dropping a separate
-`weather/*.js` provider module (inlining everything into `main.js`),
-switching from a configurable refresh interval to a fixed cadence, and
-trying every variation of packing the fetch result (object literal, packed
-number, string lookup table instead of an if-chain) to minimize code size.
-None of it was enough on top of `pixel-round`'s existing font/time/date
-module set — `Location` + `fetch()` running *on the watch* is simply too
-heavy for this app's remaining XS heap margin, regardless of how leanly it's
-written. Moving the fetch off-watch entirely was the only fix that worked.
-
-## Alternative: fetch() directly in embeddedjs (only if heap headroom allows)
-
-Reference: [coredevices/alloy-watchface-tutorial](https://github.com/coredevices/alloy-watchface-tutorial)
-(part6). Viable for a watchface that isn't already heap-constrained — verify
-with the same install/logs bisection approach as above before relying on it.
-
-```
-yarn workspace <watchface-name> add @moddable/pebbleproxy
-```
-
-`fetch()` isn't natively available to `embeddedjs` — `@moddable/pebbleproxy`
-proxies requests through the phone. Wire it up in `src/pkjs/index.js`:
-
-```js
-const moddableProxy = require('@moddable/pebbleproxy');
-Pebble.addEventListener('ready', moddableProxy.readyReceived);
-Pebble.addEventListener('appmessage', moddableProxy.appMessageReceived);
-```
-
-Then `fetch()` works as a normal async call in `main.js` or a module. Get
-lat/lon via the `embedded:sensor/Location` sensor's `onSample` pattern (see
-the tutorial's `main.js`).
+the watch as a refresh request.
 
 ## Data source: prefer Open-Meteo over OpenWeatherMap
 
@@ -106,3 +74,14 @@ key and no account — just lat/lon in the query string. This removes the
 API-key-storage/settings problem entirely — worth defaulting to this over
 OpenWeatherMap unless a feature specifically needs something Open-Meteo
 doesn't provide.
+
+## Historical note (Alloy/Moddable)
+
+`pixel-round` originally ran on Alloy/Moddable, where the same phone-fetch
+pattern was necessary for a different reason: `Location` + `fetch()`
+running *on the watch* (via `@moddable/pebbleproxy`) reliably exhausted the
+XS JS heap on top of that app's font/time/date module set (see `CLAUDE.md`'s
+Alloy gotchas section). Classic Pebble C apps don't have that heap ceiling,
+but they also never had watch-side `fetch()` as an option in the first
+place — the phone-relay pattern above is simply the only pattern, not a
+heap-driven workaround.

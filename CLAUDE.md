@@ -4,7 +4,67 @@ This repo uses Yarn v4 (Berry) with real Yarn workspaces — see `README.md`.
 
 Pebble SDK/tool/Python versions are pinned in `.pebble-sdk-version`, `.pebble-tool-version`, and `.python-version` — both local dev and the emulator smoke test CI job read these files, so bump the version there rather than hardcoding it elsewhere.
 
-## Pebble Alloy / Moddable SDK gotchas
+## Default: classic Pebble C SDK via the vendored skill
+
+New watchfaces (and `pixel-round`, being migrated) target the **classic
+Pebble C SDK** (`main.c` + `Window`/`Layer`, no `"projectType": "moddable"`),
+not Alloy/Moddable. Use the vendored
+`.claude/skills/pebble-watchface/SKILL.md` skill for the full
+research → design → implement → build → test → deliver workflow, and
+`tutorials/c-watchface-tutorial/` (parts 1–6: basic time+date, weather via
+AppMessage + pkjs, Clay settings) as the reference implementation. See
+`.claude/skills/pebble-watchface/VENDORED.md` for provenance/license notes
+on both.
+
+This sidesteps two Alloy-specific problems documented below: the XS JS heap
+ceiling (classic C apps are real native binaries with normal memory
+management, not a JS bytecode mod with a fixed 512-slot heap), and the
+`PocoGrayBitmapDraw` gabbro crash (issue #6 — a different rendering stack
+entirely; classic C's `fonts_load_custom_font()` doesn't go through Poco).
+It also means `health_service_*` (steps/heart rate) is directly callable
+from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
+#4's closing comment for why that wall exists).
+
+### Classic SDK gotchas found migrating pixel-round
+
+- **Custom font resources have a max glyph size** (`MAX_FONT_GLYPH_SIZE`,
+  256–512 depending on platform) — a full-character-set TTF at a large
+  `pixelHeight` (e.g. 112px, used for `pixel-round`'s time digits) fails the
+  build with `Exception: Glyph too large!` on whichever character happens to
+  be widest. Fix: add `"characterRegex"` to the font resource entry to
+  restrict it to only the characters actually used at that size (e.g.
+  `"[0-9]"` for a digits-only display) — no need for the full Basic Latin
+  block if the font's only ever showing digits.
+- **Bitmap resources need hard (binary) alpha, not antialiased/soft alpha**.
+  A PNG with genuine antialiased edges (partial alpha values, or RGB values
+  that don't match the intended alpha channel 1:1) comes back visibly
+  corrupted/garbled after Pebble's own PNG→pbl-png resource conversion —
+  confirmed by rendering the raw converted bitmap and comparing to the
+  source file (which looked fine on its own via PIL/`sips`). This isn't
+  about `memoryFormat` — explicitly setting `"8Bit"` didn't help. The fix
+  that worked: threshold every pixel to either fully opaque
+  (255,255,255,255) or fully transparent (0,0,0,0) before declaring it as a
+  bitmap resource (a hard cutoff at alpha ≥ 128, via Pillow). This bit
+  `pixel-round`'s weather icon sprite, which was originally built for the
+  Alloy/Moddable `commodetto`/RLE pipeline (a different renderer with
+  different expectations around alpha) and carried over its antialiased
+  edges unchanged.
+- The waf incremental-build staleness note lower in this file (skipping
+  recompiling `src/c/*.c` after an edit) also applies to config-level
+  changes on the classic SDK — e.g. adding entries to `messageKeys` or
+  `resources` in `package.json` without a `pebble clean` first can leave
+  `build/include/message_keys.auto.h` stale (empty/outdated `MESSAGE_KEY_*`
+  declarations) even though the `.c` definitions file regenerates
+  correctly, causing `'MESSAGE_KEY_X' undeclared` compile errors that look
+  like a config mistake. Run `pebble clean` after any `package.json`
+  `pebble` block change, not just C source changes.
+
+## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
+
+The notes below were hard-won debugging `pixel-round`'s original Alloy
+implementation. They no longer apply once it's migrated, but are kept in
+case a future watchface deliberately chooses Alloy/Moddable over the
+classic SDK default above (e.g. for its Poco 2D-rendering primitives).
 
 - On this gabbro/Alloy build, `pebble/message`'s `new Message({ keys: [...] })` crashes the whole app at native level (bypasses `try`/`catch`, hangs the emulator) if a plain JS object literal with matching property names exists anywhere in the module, _or_ if the settings store is wrapped in a closure-based factory (`get`/`update`/`onChange` pattern) around a `Map` — even with no naming collision. The only combination confirmed safe: store settings as a bare top-level `Map`, mutated directly (`.set()`) inside `onReadable`, with no wrapping factory function.
 - The trigger above is specifically an in-scope identifier's name matching a `Message` `keys` entry — this applies to _any_ object literal in the module (e.g. a wire-key-to-internal-key lookup table), not just the settings store itself; keep internal names distinct from the wire `messageKey`s, and use a `Map` for any such lookup table too. `localStorage` is fine as a storage choice as long as its property names don't collide; see [docs/clay-config.md](docs/clay-config.md).

@@ -3,6 +3,7 @@
 #define WEATHER_ICON_SIZE 24
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 24
+#define BATTERY_ICON_SIZE 24
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
@@ -30,16 +31,22 @@ static Layer *s_canvas_layer;
 static GFont s_time_font;
 static GFont s_date_font;
 static GFont s_small_font;
+static GFont s_badge_font;
 static GBitmap *s_weather_icons_bitmap;
 static GBitmap *s_weather_icon_bitmap;
 static GBitmap *s_steps_icon_bitmap;
+static GBitmap *s_battery_icon_bitmap;
+static GBitmap *s_battery_icon_charging_bitmap;
 
 static bool s_weather_visible = true;
 static bool s_steps_visible = true;
+static bool s_battery_visible = true;
 static bool s_use_fahrenheit = false;
 static int32_t s_weather_temp = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
 static int32_t s_steps_count = NO_STEPS_READING;
+static uint8_t s_battery_percent = 100;
+static bool s_battery_charging = false;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -122,50 +129,51 @@ static void draw_time(GContext *ctx, GRect bounds) {
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-// Right-side narrow badge: weather icon above temperature, framed by corner
-// brackets. Centered in the gap between the time block's (measured) right
-// edge and the safe circle's right edge, at the screen's true vertical
-// center — where the inscribed circle is at its widest.
-static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
-  if (!s_weather_visible) return;
-
+// Narrow corner-bracket badge: icon above a text value, centered in the gap
+// between the time block's measured edge and the safe circle's edge on the
+// given side, at the screen's true vertical center — where the inscribed
+// circle is at its widest. Shared by the weather (right) and battery (left)
+// badges.
+static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
+                               bool on_right, GBitmap *icon, int16_t icon_size,
+                               const char *text) {
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
-  int16_t time_block_right_edge = area.center_x + widest_digits.w / 2;
-  int16_t safe_right_edge = area.center_x + area.safe_radius;
-  int16_t column_center_x = (time_block_right_edge + safe_right_edge) / 2;
+  int16_t time_block_edge = on_right ? area.center_x + widest_digits.w / 2
+                                      : area.center_x - widest_digits.w / 2;
+  int16_t safe_edge = on_right ? area.center_x + area.safe_radius
+                                : area.center_x - area.safe_radius;
+  int16_t column_center_x = (time_block_edge + safe_edge) / 2;
 
-  static char temp_buf[16];
-  if (s_weather_temp == NO_TEMP_READING) {
-    snprintf(temp_buf, sizeof(temp_buf), "..");
-  } else {
-    snprintf(temp_buf, sizeof(temp_buf), "%d%s%s", (int)s_weather_temp, "\xc2\xb0",
-             s_use_fahrenheit ? "F" : "C");
-  }
-  GSize temp_size = graphics_text_layout_get_content_size(
-      temp_buf, s_small_font, GRect(0, 0, bounds.size.w, 30),
+  GSize text_size = graphics_text_layout_get_content_size(
+      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
 
-  int16_t content_width = WEATHER_ICON_SIZE > temp_size.w ? WEATHER_ICON_SIZE : temp_size.w;
-  int16_t content_height = WEATHER_ICON_SIZE + 2 + temp_size.h;
+  int16_t content_width = icon_size > text_size.w ? icon_size : text_size.w;
+  int16_t content_height = icon_size + 2 + text_size.h;
   int16_t content_top = area.center_y - content_height / 2;
 
-  if (s_weather_icon_bitmap) {
-    gbitmap_destroy(s_weather_icon_bitmap);
+  // On narrower platforms (e.g. emery) the midpoint between the time block's
+  // edge and the safe edge can sit too close to the true screen edge for a
+  // wide value (e.g. "100%+") to fit — clamp the shared center so the whole
+  // icon+text+bracket group stays fully on-screen instead of clipping.
+  int16_t half_padded_width = content_width / 2 + 10;
+  if (column_center_x - half_padded_width < 0) {
+    column_center_x = half_padded_width;
+  } else if (column_center_x + half_padded_width > bounds.size.w) {
+    column_center_x = bounds.size.w - half_padded_width;
   }
-  s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
-      s_weather_icons_bitmap,
-      GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
+
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
   graphics_draw_bitmap_in_rect(
-      ctx, s_weather_icon_bitmap,
-      GRect(column_center_x - WEATHER_ICON_SIZE / 2, content_top, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
+      ctx, icon,
+      GRect(column_center_x - icon_size / 2, content_top, icon_size, icon_size));
 
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(
-      ctx, temp_buf, s_small_font,
-      GRect(column_center_x - content_width / 2 - 10, content_top + WEATHER_ICON_SIZE + 2, content_width + 20, temp_size.h + 6),
+      ctx, text, s_badge_font,
+      GRect(column_center_x - content_width / 2 - 10, content_top + icon_size + 2, content_width + 20, text_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 
   GRect badge_box = GRect(
@@ -174,6 +182,43 @@ static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
       content_width + 2 * BADGE_PADDING,
       content_height + 2 * BADGE_PADDING);
   draw_corner_brackets(ctx, badge_box);
+}
+
+// Right-side badge: weather icon above temperature.
+static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
+  if (!s_weather_visible) return;
+
+  static char temp_buf[16];
+  if (s_weather_temp == NO_TEMP_READING) {
+    snprintf(temp_buf, sizeof(temp_buf), "..");
+  } else {
+    snprintf(temp_buf, sizeof(temp_buf), "%d%s%s", (int)s_weather_temp, "\xc2\xb0",
+             s_use_fahrenheit ? "F" : "C");
+  }
+
+  if (s_weather_icon_bitmap) {
+    gbitmap_destroy(s_weather_icon_bitmap);
+  }
+  s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
+      s_weather_icons_bitmap,
+      GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
+
+  draw_narrow_badge(ctx, bounds, area, /*on_right=*/true, s_weather_icon_bitmap,
+                     WEATHER_ICON_SIZE, temp_buf);
+}
+
+// Left-side badge: battery icon (charging state shown via a bolt on the
+// icon, not extra text — keeps the value at a fixed max width of "100%" so
+// it never grows into a longer string that could overlap the time block on
+// narrower platforms) above charge percentage.
+static void draw_battery_badge(GContext *ctx, GRect bounds, SafeArea area) {
+  if (!s_battery_visible) return;
+
+  static char pct_buf[8];
+  snprintf(pct_buf, sizeof(pct_buf), "%d%%", s_battery_percent);
+
+  GBitmap *icon = s_battery_charging ? s_battery_icon_charging_bitmap : s_battery_icon_bitmap;
+  draw_narrow_badge(ctx, bounds, area, /*on_right=*/false, icon, BATTERY_ICON_SIZE, pct_buf);
 }
 
 // Bottom wide row: steps icon + today's step count from health_service,
@@ -219,9 +264,8 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   draw_date(ctx, bounds);
   draw_time(ctx, bounds);
   draw_weather_badge(ctx, bounds, area);
+  draw_battery_badge(ctx, bounds, area);
   draw_steps_row(ctx, bounds, area);
-  // Left narrow slot intentionally left empty — reserved for a future
-  // complication (e.g. battery).
 }
 
 // ============================================================================
@@ -244,6 +288,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *steps_visible_tuple = dict_find(iterator, MESSAGE_KEY_showSteps);
   if (steps_visible_tuple) {
     s_steps_visible = steps_visible_tuple->value->int32 != 0;
+  }
+
+  Tuple *battery_visible_tuple = dict_find(iterator, MESSAGE_KEY_showBattery);
+  if (battery_visible_tuple) {
+    s_battery_visible = battery_visible_tuple->value->int32 != 0;
   }
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
@@ -278,6 +327,24 @@ static void outbox_failed_callback(DictionaryIterator *iterator, AppMessageResul
 }
 
 // ============================================================================
+// Battery
+// ============================================================================
+
+static void apply_battery_state(BatteryChargeState charge) {
+  s_battery_percent = charge.charge_percent;
+  s_battery_charging = charge.is_charging;
+}
+
+static void update_battery_data() {
+  apply_battery_state(battery_state_service_peek());
+}
+
+static void battery_handler(BatteryChargeState charge) {
+  apply_battery_state(charge);
+  layer_mark_dirty(s_canvas_layer);
+}
+
+// ============================================================================
 // Health
 // ============================================================================
 
@@ -304,6 +371,7 @@ static void health_handler(HealthEventType event, void *context) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_steps_data();
+  update_battery_data();
   layer_mark_dirty(s_canvas_layer);
   if (tick_time->tm_min == 0) {
     request_weather_update();
@@ -321,9 +389,12 @@ static void main_window_load(Window *window) {
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_112));
   s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
   s_small_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
+  s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_14));
 
   s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
   s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
+  s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
+  s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
 
   s_canvas_layer = layer_create(bounds);
   layer_set_update_proc(s_canvas_layer, canvas_update_proc);
@@ -337,9 +408,12 @@ static void main_window_unload(Window *window) {
   }
   gbitmap_destroy(s_weather_icons_bitmap);
   gbitmap_destroy(s_steps_icon_bitmap);
+  gbitmap_destroy(s_battery_icon_bitmap);
+  gbitmap_destroy(s_battery_icon_charging_bitmap);
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_date_font);
   fonts_unload_custom_font(s_small_font);
+  fonts_unload_custom_font(s_badge_font);
 }
 
 static void init() {
@@ -362,10 +436,14 @@ static void init() {
 
   health_service_events_subscribe(health_handler, NULL);
   update_steps_data();
+
+  battery_state_service_subscribe(battery_handler);
+  update_battery_data();
 }
 
 static void deinit() {
   health_service_events_unsubscribe();
+  battery_state_service_unsubscribe();
   window_destroy(s_main_window);
 }
 

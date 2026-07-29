@@ -27,10 +27,9 @@
       "health"
     ],
     "messageKeys": [
-      "showSteps",
-      "showHeartRate",
+      "leftSlotType",
+      "bottomSlotType",
       "showWeather",
-      "showBattery",
       "weatherUseFahrenheit",
       "weatherTemp",
       "weatherIconIndex",
@@ -41,7 +40,7 @@
         {
           "type": "font",
           "name": "FONT_VISITOR_TT1_112",
-          "file": "fonts/VisitorTT1.ttf",
+          "file": "fonts/VisitorTT1Dots.ttf",
           "pixelHeight": 112,
           "characterRegex": "[0-9]"
         },
@@ -85,6 +84,12 @@
           "type": "bitmap",
           "name": "IMAGE_BATTERY_ICON_CHARGING",
           "file": "images/battery-icon-charging.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_HEART_ICON",
+          "file": "images/heart-icon.png",
           "memoryFormat": "8Bit"
         }
       ]

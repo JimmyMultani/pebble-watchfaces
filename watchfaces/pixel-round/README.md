@@ -26,21 +26,25 @@ round). Other platforms are currently not supported.
 
 ## Design
 
-Four complication positions surround the central time block: **top**
-(date) and **bottom** (steps) are full-width text rows; **left** (battery)
-and **right** (weather) are narrow verticals, each an icon above a value,
-framed by short corner-bracket marks — a viewfinder-style frame rather than
-a rounded chip, matching the sharp, blocky pixel-art language of the font
-and icons.
+A 4-slot cross around the central time block: **top** (date) and **right**
+(weather) are fixed; **left** and **bottom** are user-configurable,
+independently assignable to heart rate, steps, battery, or hidden entirely
+(see Settings below). Left mirrors weather's narrow icon-above-value
+corner-bracket treatment; bottom is a wide icon-beside-value row — a
+viewfinder-style frame rather than a rounded chip, matching the sharp,
+blocky pixel-art language of the font and icons.
 
 Rendering is one full-bounds `Layer` with a single `canvas_update_proc`
 calling per-module draw functions (`draw_date`, `draw_time`,
-`draw_weather_badge`, `draw_battery_badge`, `draw_steps_row`) — see
-`src/c/main.c`. The two narrow-slot badges share their corner-bracket
-layout geometry via `draw_narrow_badge`. This mirrors
-the pre-migration Alloy compositor's `module.draw(renderer, ctx)` shape and
-the vendored skill's own `templates/static-watchface.c` pattern, rather
-than composing many separate `TextLayer`/`BitmapLayer` instances.
+`draw_weather_badge`, `draw_left_slot`, `draw_bottom_slot`) — see
+`src/c/main.c`. `draw_left_slot`/`draw_bottom_slot` resolve the configured
+`SlotType` via `get_slot_content` and delegate to the shared
+`draw_narrow_badge`/`draw_wide_row` layout helpers, so heart rate, steps,
+and battery all share one rendering path per slot shape rather than each
+having a bespoke draw function. This mirrors the pre-migration Alloy
+compositor's `module.draw(renderer, ctx)` shape and the vendored skill's
+own `templates/static-watchface.c` pattern, rather than composing many
+separate `TextLayer`/`BitmapLayer` instances.
 
 Visitor TT1 has real metrics quirks at large point sizes (documented in the
 top-level `CLAUDE.md`) — the `TIME_ROW1_TOP`/`TIME_ROW2_TOP`/`DATE_ROW_TOP`
@@ -50,40 +54,81 @@ screenshot pixel-scan, not derived analytically. Re-measure them (fresh
 compare against a Pillow row/column-scan) if the font, row height, or row
 count changes.
 
-The two narrow badges use a dedicated smaller font (`FONT_VISITOR_TT1_14`,
-`s_badge_font`) rather than the 24px font used elsewhere — on `emery`
+The left/bottom slots and the weather badge use a dedicated smaller font
+(`FONT_VISITOR_TT1_14`, `s_badge_font`) for their values — on `emery`
 (rectangular, narrower than `gabbro`'s inscribed-circle safe area) a
 4-5 character value at 24px is wide enough to visually overlap the time
-digits. See the `CLAUDE.md` gotcha on this if extending either badge's
-content.
+digits, and separately the `%` glyph's small dot features alias badly at
+24px (see "Digits" below). See the `CLAUDE.md` gotcha on this if extending
+any slot's content.
+
+## Digits: dot-matrix time, solid elsewhere
+
+The time font (`FONT_VISITOR_TT1_112`) loads from a separate file,
+`resources/fonts/VisitorTT1Dots.ttf` — a copy of `VisitorTT1.ttf` with only
+the digit glyphs (`zero`–`nine`) replaced by a true 5×7 dot-matrix pattern
+(each "on" cell an octagon standing in for a circular LED dot), including
+the classic dot-matrix slashed zero. Every other font resource
+(`_32`/`_24`/`_14`) still loads the original `VisitorTT1.ttf` with its
+normal solid-segment digits.
+
+This split exists because the dot-matrix vector shapes only rasterize
+cleanly at large sizes. Each dot is an isolated small shape, so at 112px it
+has enough physical pixels for a solid interior with clean anti-aliased
+edges — but at 32px/14px each dot shrinks to only 1-3px, almost entirely
+"edge," and Pebble's font renderer dithers that into a visibly broken
+checkerboard rather than a legible digit (confirmed via on-device
+screenshots, not just the Pillow preview render — Pillow's own antialiasing
+looked merely "soft" at 14px, not broken, so it undersold the real
+on-device severity). The pre-existing `%` glyph's two tiny dot-shaped
+"holes" hit the same failure mode at 24px, which is what first surfaced
+this — see the `CLAUDE.md` gotcha for the full account. If either digit
+size ever needs its own dot-matrix treatment, budget for a proportionally
+denser dot/gap ratio at that size (or a bitmap-font fallback) rather than
+reusing the 112px glyph shapes as-is.
 
 ## Settings
 
 This watchface has a phone-side settings webview built with
-[Clay](https://github.com/pebble-dev/clay), covering the steps row's
-visibility, heart rate (settings-only, no visual slot), battery visibility,
-and weather visibility/Fahrenheit toggles. See the repo's
-[docs/clay-config.md](../../docs/clay-config.md) for how this is wired up.
+[Clay](https://github.com/pebble-dev/clay): a **Left slot** and **Bottom
+slot** dropdown (each: None / Heart rate / Steps / Battery — defaults
+Heart rate / Battery, matching the reference layout), plus weather
+visibility/Fahrenheit toggles. See the repo's
+[docs/clay-config.md](../../docs/clay-config.md) for how this is wired up,
+and the note below on `select` fields specifically.
 
-## Steps
+## Complications: heart rate, steps, battery
 
-The steps row shows today's step count straight from the watch's own
-`health_service_sum_today(HealthMetricStepCount)` — no phone-side code
-needed, since the classic C SDK can call `health_service_*` directly (unlike
-the pre-migration Alloy build, see issue #4). Falls back to a "-- steps"
-placeholder if `health_service_metric_accessible()` reports the data isn't
-available (no permission granted, or unsupported). Requires the `"health"`
-capability in `package.json`.
+All three read directly from watch-side services — no phone-side code, and
+each can be assigned to either the left (narrow badge) or bottom (wide row)
+slot via settings:
 
-## Battery
+- **Heart rate**: `health_service_peek_current_value(HealthMetricHeartRateBPM)`,
+  gated by `health_service_metric_accessible()`. Requires the `"health"`
+  capability (already declared).
+- **Steps**: `health_service_sum_today(HealthMetricStepCount)`, same
+  accessibility gate. Falls back to `"--"` if data isn't available.
+- **Battery**: `battery_state_service_peek()`/`_subscribe()` — no
+  accessibility gate, no capability needed. Charging state is shown by
+  swapping in a second icon with a small bolt mark
+  (`battery-icon-charging.png`) rather than appending to the text, so the
+  value's width never grows past `"100%"` (a `"+"` suffix was tried first
+  and measured wide enough to overlap the time digits on `emery`).
 
-The left badge reads `battery_state_service_peek()`/`_subscribe()` directly
-— no phone-side code, no capability declaration needed (unlike `"health"`).
-Shows the charge percentage; charging state is shown by swapping in a
-second icon with a small bolt mark (`battery-icon-charging.png`) rather
-than appending to the text, so the value's width never grows past `"100%"`
-(a `"+"` suffix was tried first and measured wide enough to overlap the
-time digits on `emery`).
+Both heart rate and step-count emulator injection
+(`emu-heart-rate`/`emu-steps`) are confirmed non-functional in this
+SDK/`pebble-tool` combination — `health_service_metric_accessible()`
+reports `Available` but the peeked/summed value never reflects the
+injected reading (for heart rate this means the emulator shows a literal
+`0` BPM, not the `"--"` placeholder, since accessibility reports available
+but there's no real sensor). See the `CLAUDE.md` gotcha; unaffected by
+real hardware.
+
+**`select` settings gotcha:** unlike `slider`/numeric `input` fields,
+`@rebble/clay`'s `select` type always sends its value as a plain string
+(confirmed in `node_modules/@rebble/clay/README.md`), never coerced to a
+number. `inbox_received_callback` reads `leftSlotType`/`bottomSlotType` via
+`tuple->value->cstring` + `atoi()`, not `->value->int32`.
 
 ## Weather
 
@@ -98,11 +143,13 @@ src/c/main.c                   Watch-side C: canvas rendering, AppMessage, setti
 src/pkjs/index.js              PebbleKit JS (phone-side) entry point
 src/pkjs/config.js             Clay settings schema (phone-side config webview)
 src/pkjs/weather.js            Phone-side weather fetch + icon mapping
-resources/fonts/VisitorTT1.ttf Custom pixel font (time/date/weather/steps text)
+resources/fonts/VisitorTT1.ttf     Custom pixel font (date/badges/steps text)
+resources/fonts/VisitorTT1Dots.ttf Same font, digits replaced with 5x7 dot-matrix (time only)
 resources/images/weather-icons.png  8-cell weather icon sprite strip
-resources/images/steps-icon.png     Steps row footprint icon
-resources/images/battery-icon.png   Battery badge icon
-resources/images/battery-icon-charging.png  Battery badge icon (charging state)
+resources/images/steps-icon.png     Steps complication footprint icon
+resources/images/battery-icon.png   Battery complication icon
+resources/images/battery-icon-charging.png  Battery complication icon (charging state)
+resources/images/heart-icon.png     Heart rate complication icon
 package.json                   Project metadata (UUID, platforms, resources, messageKeys)
 wscript                        Build rules — usually no need to edit
 ```

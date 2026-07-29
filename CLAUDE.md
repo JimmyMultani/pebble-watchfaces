@@ -126,6 +126,41 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   ever needs to grow again, re-run the same build → install → screenshot →
   pixel-scan check on `emery` specifically (it's the tighter platform) with
   real (not placeholder) data before considering it done.
+- **A true 5x7 dot-matrix digit font (each "on" cell its own small filled
+  shape, not a connected solid stroke) only rasterizes cleanly at large
+  point sizes.** Built by patching `zero`–`nine` in a copy of
+  `VisitorTT1.ttf` (`VisitorTT1Dots.ttf`, via `fontTools`, one filled
+  octagon per "on" grid cell) for `pixel-round`'s 112px time font, to match
+  a reference design with genuine dot-matrix numerals (including a
+  dot-matrix slashed zero). At 112px each dot is large enough (~14x10px)
+  for a solid anti-aliased interior and looks correct on-device. The same
+  glyphs reused at 32px/14px were confirmed broken on-device — each dot
+  shrinks to only 1-3px, almost entirely "edge" with no solid interior, and
+  Pebble's font renderer dithers that into a visibly scrambled checkerboard
+  rather than a legible digit. A Pillow-rendered preview at 14px only
+  looked "soft," not broken — it understated the real on-device severity,
+  so don't treat a clean Pillow render as sufficient sign-off for a new
+  small-size glyph; screenshot the actual emulator too. This same failure
+  mode turned out to already exist in this font's stock `%` glyph — its two
+  tiny circular "holes" are effectively small isolated dot shapes and hit
+  identical checkerboard corruption once rendered at 24px for the first
+  time (previously `%` only ever appeared at 14px, where it's fine). Fix
+  applied: keep the dot-matrix glyphs isolated to a separate font file used
+  only by the 112px resource; every other font resource (`_32`/`_24`/`_14`)
+  still loads the original `VisitorTT1.ttf` with unmodified solid-segment
+  digits, and any text containing `%` (the battery value, wherever it's
+  drawn) is kept at 14px, never 24px. If a future change needs dot-matrix
+  digits at a smaller size, budget for a proportionally denser dot/gap
+  ratio at that size specifically (a single glyph shape can't serve both a
+  sparse look at 112px and a legible one at 14px) — don't just reuse the
+  112px glyph outlines.
+- **`@rebble/clay`'s `select` component always sends its value as a plain
+  string** (confirmed in `node_modules/@rebble/clay/README.md`), unlike
+  `slider`/numeric `input` — never coerced to a number, regardless of
+  whether the option values look numeric (e.g. `"1"`). Read it on the watch
+  via `tuple->value->cstring` (+ `atoi()` if it needs to become an enum/int),
+  not `->value->int32` — the latter reads garbage since the tuple's actual
+  type is a C-string, not an int32.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

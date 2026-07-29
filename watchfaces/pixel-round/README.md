@@ -4,7 +4,8 @@ A classic Pebble C SDK watchface — `main.c` + `Window`/`Layer`, built with
 the vendored `.claude/skills/pebble-watchface` skill's conventions. Migrated
 off an earlier Alloy/Moddable implementation (see git history) after
 Alloy's mod-injection build proved unable to link native code, which is
-needed for real step/heart-rate data (`health_service_*`).
+needed for real step/heart-rate/battery data (`health_service_*`,
+`battery_state_service_*`).
 
 ## Building & running
 
@@ -26,17 +27,17 @@ round). Other platforms are currently not supported.
 ## Design
 
 Four complication positions surround the central time block: **top**
-(date) and **bottom** (steps) are full-width text rows; **left** and
-**right** are narrow verticals for compact icon+value content. Only the
-**right** slot is populated today (weather, framed by short corner-bracket
-marks — a viewfinder-style frame rather than a rounded chip, matching the
-sharp, blocky pixel-art language of the font and icons). **Left** is
-intentionally left empty, reserved for a future complication (e.g.
-battery).
+(date) and **bottom** (steps) are full-width text rows; **left** (battery)
+and **right** (weather) are narrow verticals, each an icon above a value,
+framed by short corner-bracket marks — a viewfinder-style frame rather than
+a rounded chip, matching the sharp, blocky pixel-art language of the font
+and icons.
 
 Rendering is one full-bounds `Layer` with a single `canvas_update_proc`
 calling per-module draw functions (`draw_date`, `draw_time`,
-`draw_weather_badge`, `draw_steps_row`) — see `src/c/main.c`. This mirrors
+`draw_weather_badge`, `draw_battery_badge`, `draw_steps_row`) — see
+`src/c/main.c`. The two narrow-slot badges share their corner-bracket
+layout geometry via `draw_narrow_badge`. This mirrors
 the pre-migration Alloy compositor's `module.draw(renderer, ctx)` shape and
 the vendored skill's own `templates/static-watchface.c` pattern, rather
 than composing many separate `TextLayer`/`BitmapLayer` instances.
@@ -49,12 +50,19 @@ screenshot pixel-scan, not derived analytically. Re-measure them (fresh
 compare against a Pillow row/column-scan) if the font, row height, or row
 count changes.
 
+The two narrow badges use a dedicated smaller font (`FONT_VISITOR_TT1_14`,
+`s_badge_font`) rather than the 24px font used elsewhere — on `emery`
+(rectangular, narrower than `gabbro`'s inscribed-circle safe area) a
+4-5 character value at 24px is wide enough to visually overlap the time
+digits. See the `CLAUDE.md` gotcha on this if extending either badge's
+content.
+
 ## Settings
 
 This watchface has a phone-side settings webview built with
 [Clay](https://github.com/pebble-dev/clay), covering the steps row's
-visibility, heart rate (settings-only, no visual slot), and weather
-visibility/Fahrenheit toggles. See the repo's
+visibility, heart rate (settings-only, no visual slot), battery visibility,
+and weather visibility/Fahrenheit toggles. See the repo's
 [docs/clay-config.md](../../docs/clay-config.md) for how this is wired up.
 
 ## Steps
@@ -66,6 +74,16 @@ the pre-migration Alloy build, see issue #4). Falls back to a "-- steps"
 placeholder if `health_service_metric_accessible()` reports the data isn't
 available (no permission granted, or unsupported). Requires the `"health"`
 capability in `package.json`.
+
+## Battery
+
+The left badge reads `battery_state_service_peek()`/`_subscribe()` directly
+— no phone-side code, no capability declaration needed (unlike `"health"`).
+Shows the charge percentage; charging state is shown by swapping in a
+second icon with a small bolt mark (`battery-icon-charging.png`) rather
+than appending to the text, so the value's width never grows past `"100%"`
+(a `"+"` suffix was tried first and measured wide enough to overlap the
+time digits on `emery`).
 
 ## Weather
 
@@ -83,6 +101,8 @@ src/pkjs/weather.js            Phone-side weather fetch + icon mapping
 resources/fonts/VisitorTT1.ttf Custom pixel font (time/date/weather/steps text)
 resources/images/weather-icons.png  8-cell weather icon sprite strip
 resources/images/steps-icon.png     Steps row footprint icon
+resources/images/battery-icon.png   Battery badge icon
+resources/images/battery-icon-charging.png  Battery badge icon (charging state)
 package.json                   Project metadata (UUID, platforms, resources, messageKeys)
 wscript                        Build rules — usually no need to edit
 ```

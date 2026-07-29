@@ -85,6 +85,47 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   without crashing, the accessibility check branches correctly, the
   fallback path renders), and call out in the PR that live-value display
   is unverified pending a real device.
+- **`pebble emu-battery --percent N` does propagate** to
+  `battery_state_service_peek()`/`_sum_today()`-style reads — unlike the
+  health-metric injection above, this one is genuinely emulator-testable,
+  confirmed while wiring `pixel-round`'s battery badge (issue #5). But its
+  `--charging` flag does not: `battery_state_service_peek().is_charging`
+  stayed `false` across repeated `--charging` injections and long
+  simulated-time jumps, even though `.charge_percent` updated correctly
+  from the same command. Also note: `battery_state_service_subscribe()`'s
+  event handler never actually fired on either injection (confirmed via
+  temporary logging) — only a direct `battery_state_service_peek()` polled
+  on a timer (e.g. the existing per-minute `tick_handler`) picked up the
+  change. Don't rely on the subscribed event alone for emulator testing;
+  poll `_peek()` periodically as well (real hardware may behave
+  differently — this wasn't re-verified on a physical Pebble).
+- **A 4-5 character value in one of the narrow corner-bracket badges
+  (`draw_narrow_badge`) can visually overlap the time digits on `emery`**
+  (rectangular, narrower than `gabbro`'s round safe-area) even though the
+  same string fits fine on `gabbro`. Root cause: the badge's horizontal
+  center is the midpoint between the time block's (conservatively
+  estimated) edge and the safe-area edge, and on `emery` that gap is only
+  ~27px — already almost fully consumed by the 24px icon alone, leaving
+  very little room for a same-size text value beside it. A plain
+  clamp-to-screen-edge fix (keeping the badge from clipping off the true
+  screen edge) isn't sufficient on its own — it just pushes the overlap
+  onto the time digits instead. Confirmed via `pixel-round`'s battery
+  badge (a `"100%"`/`"100%+"` value) and, once actually populated with
+  real (not placeholder) data, the pre-existing weather badge too (a
+  `"18°C"`-style value) — this wasn't caught earlier because prior testing
+  happened to screenshot before the phone-side weather fetch completed, so
+  it only ever rendered the narrow `".."` placeholder in earlier
+  screenshots. Fix that worked: a dedicated smaller font
+  (`FONT_VISITOR_TT1_14`, loaded as `s_badge_font`) used only for these two
+  narrow badges' text (not the wider steps row, which has full row width
+  and doesn't need it). Even at the smaller font, a genuinely wider string
+  (adding a `"+"` charging suffix to `"100%"`) still overlapped — the fix
+  there was to encode that extra state in a second icon bitmap (a charging
+  variant with a small bolt mark) instead of growing the text at all, so
+  the badge's value never exceeds `"100%"`'s width. If a badge's content
+  ever needs to grow again, re-run the same build → install → screenshot →
+  pixel-scan check on `emery` specifically (it's the tighter platform) with
+  real (not placeholder) data before considering it done.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

@@ -22,6 +22,12 @@ module.exports = [
         label: 'Show heart rate',
         defaultValue: false,
       },
+      {
+        type: 'toggle',
+        messageKey: 'showBattery',
+        label: 'Show battery level',
+        defaultValue: true,
+      },
     ],
   },
   {

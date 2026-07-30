@@ -248,7 +248,11 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
     case SLOT_BATTERY:
       *icon_out = s_battery_charging ? s_battery_icon_charging_bitmap : s_battery_icon_bitmap;
       *icon_size_out = BATTERY_ICON_SIZE;
-      snprintf(text_out, text_len, "%d%%", s_battery_percent);
+      // Bare number, no "%" -- the stock font's "%" glyph has two tiny
+      // isolated dot marks that alias into a checkerboard at any point
+      // size we use (not just 24px, as first assumed); the battery icon
+      // already makes the value's meaning clear without the symbol.
+      snprintf(text_out, text_len, "%d", s_battery_percent);
       break;
     case SLOT_NONE:
     default:

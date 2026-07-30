@@ -58,34 +58,36 @@ The left/bottom slots and the weather badge use a dedicated smaller font
 (`FONT_VISITOR_TT1_14`, `s_badge_font`) for their values — on `emery`
 (rectangular, narrower than `gabbro`'s inscribed-circle safe area) a
 4-5 character value at 24px is wide enough to visually overlap the time
-digits, and separately the `%` glyph's small dot features alias badly at
-24px (see "Digits" below). See the `CLAUDE.md` gotcha on this if extending
-any slot's content.
+digits. See the `CLAUDE.md` gotcha on this if extending any slot's content.
 
-## Digits: dot-matrix time, solid elsewhere
+## Digits: solid 5x7 grid
 
-The time font (`FONT_VISITOR_TT1_112`) loads from a separate file,
-`resources/fonts/VisitorTT1Dots.ttf` — a copy of `VisitorTT1.ttf` with only
-the digit glyphs (`zero`–`nine`) replaced by a true 5×7 dot-matrix pattern
-(each "on" cell an octagon standing in for a circular LED dot), including
-the classic dot-matrix slashed zero. Every other font resource
-(`_32`/`_24`/`_14`) still loads the original `VisitorTT1.ttf` with its
-normal solid-segment digits.
+`VisitorTT1.ttf`'s ten digit glyphs (`zero`–`nine`) are redrawn as a solid
+5-column-by-7-row grid — each "on" cell is a full square filling its cell
+edge-to-edge, so adjacent "on" cells merge into one connected shape, on a
+taller grid than the font's original 5x5 digit design (letters are
+untouched). The zero includes the classic dot-matrix-style slashed zero
+(a stepped diagonal band through the counter), and 1/2/4/9 in particular
+were hand-corrected against the reference design (see git history on this
+file's `resources/fonts/VisitorTT1.ttf` and the `fontTools` patch approach
+below) since guessing their exact shape from a reference image took
+several rounds to get right.
 
-This split exists because the dot-matrix vector shapes only rasterize
-cleanly at large sizes. Each dot is an isolated small shape, so at 112px it
-has enough physical pixels for a solid interior with clean anti-aliased
-edges — but at 32px/14px each dot shrinks to only 1-3px, almost entirely
-"edge," and Pebble's font renderer dithers that into a visibly broken
-checkerboard rather than a legible digit (confirmed via on-device
-screenshots, not just the Pillow preview render — Pillow's own antialiasing
-looked merely "soft" at 14px, not broken, so it undersold the real
-on-device severity). The pre-existing `%` glyph's two tiny dot-shaped
-"holes" hit the same failure mode at 24px, which is what first surfaced
-this — see the `CLAUDE.md` gotcha for the full account. If either digit
-size ever needs its own dot-matrix treatment, budget for a proportionally
-denser dot/gap ratio at that size (or a bitmap-font fallback) rather than
-reusing the 112px glyph shapes as-is.
+An earlier attempt used a true dot-matrix look instead — small separated
+dot/circle shapes with a visible gap, one per grid cell — which looked
+right at the 112px time size but rasterized into a broken checkerboard at
+smaller sizes (32px date, 14px badges): each dot is only 1-3 physical
+pixels there, almost entirely "edge" with no solid interior for Pebble's
+renderer to anti-alias cleanly. The current solid-fill design avoids this
+entirely and works at every size actually used, with no separate font file
+needed. This same failure mode turned out to be a **pre-existing** bug in
+this font's stock `%` glyph (two tiny circular "holes"), confirmed to
+break at every size actually tested — the battery value drops the `%`
+suffix rather than trying to fix that glyph. See the `CLAUDE.md` gotchas
+for the full account, including two easy-to-miss follow-on mistakes (cells
+must be perfectly square, and each patched glyph's advance width needs
+updating to match its new outline width — see the same `fontTools` patch
+script pattern for both).
 
 ## Settings
 
@@ -112,8 +114,10 @@ slot via settings:
   accessibility gate, no capability needed. Charging state is shown by
   swapping in a second icon with a small bolt mark
   (`battery-icon-charging.png`) rather than appending to the text, so the
-  value's width never grows past `"100%"` (a `"+"` suffix was tried first
-  and measured wide enough to overlap the time digits on `emery`).
+  value's width never grows past `"100"` (a `"+"` suffix was tried first
+  and measured wide enough to overlap the time digits on `emery`). Shown
+  as a bare number, no `%` — the font's stock `%` glyph has a rendering bug
+  at every size tested (see "Digits" above).
 
 Both heart rate and step-count emulator injection
 (`emu-heart-rate`/`emu-steps`) are confirmed non-functional in this
@@ -143,8 +147,7 @@ src/c/main.c                   Watch-side C: canvas rendering, AppMessage, setti
 src/pkjs/index.js              PebbleKit JS (phone-side) entry point
 src/pkjs/config.js             Clay settings schema (phone-side config webview)
 src/pkjs/weather.js            Phone-side weather fetch + icon mapping
-resources/fonts/VisitorTT1.ttf     Custom pixel font (date/badges/steps text)
-resources/fonts/VisitorTT1Dots.ttf Same font, digits replaced with 5x7 dot-matrix (time only)
+resources/fonts/VisitorTT1.ttf Custom pixel font (time/date/badges text), digits redrawn as solid 5x7 grid
 resources/images/weather-icons.png  8-cell weather icon sprite strip
 resources/images/steps-icon.png     Steps complication footprint icon
 resources/images/battery-icon.png   Battery complication icon

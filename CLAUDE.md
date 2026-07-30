@@ -126,34 +126,59 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   ever needs to grow again, re-run the same build → install → screenshot →
   pixel-scan check on `emery` specifically (it's the tighter platform) with
   real (not placeholder) data before considering it done.
-- **A true 5x7 dot-matrix digit font (each "on" cell its own small filled
-  shape, not a connected solid stroke) only rasterizes cleanly at large
-  point sizes.** Built by patching `zero`–`nine` in a copy of
-  `VisitorTT1.ttf` (`VisitorTT1Dots.ttf`, via `fontTools`, one filled
-  octagon per "on" grid cell) for `pixel-round`'s 112px time font, to match
-  a reference design with genuine dot-matrix numerals (including a
-  dot-matrix slashed zero). At 112px each dot is large enough (~14x10px)
-  for a solid anti-aliased interior and looks correct on-device. The same
-  glyphs reused at 32px/14px were confirmed broken on-device — each dot
-  shrinks to only 1-3px, almost entirely "edge" with no solid interior, and
-  Pebble's font renderer dithers that into a visibly scrambled checkerboard
-  rather than a legible digit. A Pillow-rendered preview at 14px only
-  looked "soft," not broken — it understated the real on-device severity,
-  so don't treat a clean Pillow render as sufficient sign-off for a new
-  small-size glyph; screenshot the actual emulator too. This same failure
-  mode turned out to already exist in this font's stock `%` glyph — its two
-  tiny circular "holes" are effectively small isolated dot shapes and hit
-  identical checkerboard corruption once rendered at 24px for the first
-  time (previously `%` only ever appeared at 14px, where it's fine). Fix
-  applied: keep the dot-matrix glyphs isolated to a separate font file used
-  only by the 112px resource; every other font resource (`_32`/`_24`/`_14`)
-  still loads the original `VisitorTT1.ttf` with unmodified solid-segment
-  digits, and any text containing `%` (the battery value, wherever it's
-  drawn) is kept at 14px, never 24px. If a future change needs dot-matrix
-  digits at a smaller size, budget for a proportionally denser dot/gap
-  ratio at that size specifically (a single glyph shape can't serve both a
-  sparse look at 112px and a legible one at 14px) — don't just reuse the
-  112px glyph outlines.
+- **Any glyph with small, isolated "on" regions (not connected to a larger
+  solid mass) rasterizes as a scrambled checkerboard on-device, regardless
+  of point size.** First attempt at redesigning `pixel-round`'s time digits
+  to match a reference used a true dot-matrix look — a 5x7 grid where each
+  "on" cell is a small separated circle/octagon with a gap around it. That
+  looked correct at 112px (each dot ~14x10px, enough for a solid
+  anti-aliased interior) but rendered as broken noise at 32px/14px (each
+  dot only 1-3px, almost entirely "edge," no interior). It also explained a
+  **pre-existing** bug: this font's stock `%` glyph has two tiny circular
+  "holes," and hits the identical corruption — confirmed to happen at
+  *any* size actually tested (14px included, not just 24px as first
+  assumed after mistakenly checking the weather badge's `°` glyph instead
+  of `%` itself). **Fix that shipped:** abandon the gapped-dot design
+  entirely. Digits are a solid 5x7 grid instead — each "on" cell is a full
+  square filling its cell edge-to-edge, so adjacent "on" cells merge into
+  one connected shape (same technique as the rest of this blocky font,
+  just on a taller 5-wide-by-7-tall grid instead of the original 5x5) —
+  this rasterizes cleanly at every size actually used (14/24/32/112px), no
+  separate font file needed. The stock `%` glyph's bug has no such fix
+  available (it's not our design to redraw) — the battery value just drops
+  the `%` suffix and shows a bare number instead. If a digit or symbol ever
+  needs true dot-matrix-with-gaps styling, it's realistically only safe at
+  large sizes (roughly 100px+) — budget for a separate glyph/font at
+  smaller sizes rather than reusing the same outlines.
+- **Grid-based glyph redesigns need square cells and updated advance
+  widths, not just correct on/off patterns.** Two follow-on mistakes made
+  while building the solid 5x7 digits above, both easy to miss in a Pillow
+  preview but obvious on-device: (1) first pass used non-square cells
+  (100 units wide × 70 tall, to fit the available 500×490 design space)
+  which rendered every digit visibly squashed vertically — cells must be
+  square (equal width/height in font units) for on-screen pixels to be
+  square, which may mean the glyph's overall design box has to shrink
+  (here: 70×70 cells, 350×490 overall, versus the original 500×500) rather
+  than assuming the original bounding box has room. (2) narrowing the
+  glyph outline without also updating the `hmtx` advance width leaves
+  stale trailing space from the old (wider) glyph, producing a visible
+  extra gap after every digit — set each patched glyph's advance width
+  explicitly (`font['hmtx'].metrics[name] = (advance, lsb)` via
+  `fontTools`) to match the new outline width, don't just leave the
+  original font's per-glyph advances in place.
+- **A digit redesign like this is genuinely hard to get right by guessing
+  or from memory of a reference image — iterate with the user directly.**
+  Repeated attempts to match a reference face's digit shapes from
+  description/memory alone (a slashed zero's exact fold, then a full
+  dot-matrix approach, then guessed 5x7 patterns for 2/9) each needed
+  correction. What worked: publishing an Artifact with a live, clickable
+  5x7 grid editor (plain HTML/JS, cells toggle on/off, live pattern-string
+  output) so the user could match their own reference exactly and paste
+  the resulting row patterns back — turned repeated guessing into one
+  round of direct input. Also worth remembering: the `Read` tool renders
+  an image to the assistant, not to the user's screen — sharing an actual
+  visual with the user requires publishing it (e.g. via Artifact), not
+  just reading it.
 - **`@rebble/clay`'s `select` component always sends its value as a plain
   string** (confirmed in `node_modules/@rebble/clay/README.md`), unlike
   `slider`/numeric `input` — never coerced to a number, regardless of

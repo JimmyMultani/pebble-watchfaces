@@ -165,7 +165,17 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   extra gap after every digit — set each patched glyph's advance width
   explicitly (`font['hmtx'].metrics[name] = (advance, lsb)` via
   `fontTools`) to match the new outline width, don't just leave the
-  original font's per-glyph advances in place.
+  original font's per-glyph advances in place. (3) A third, subtler one:
+  putting *all* of a glyph's advance-width padding on the right side (left
+  side bearing 0) leaves centered text (`GTextAlignmentCenter`) rendering
+  visibly left-of-center, since the string's ink cluster sits left-biased
+  within its own advance-width box — this doesn't show up by eyeballing a
+  single digit, only by measuring a centered multi-character string's
+  actual pixel bounding box against the true center. Found because it threw
+  off `draw_narrow_badge`'s left/right gap symmetry (the badge math itself
+  was already correctly mirror-symmetric — the *time block* was silently
+  off-center). Fix: split the advance-width padding evenly, i.e.
+  `lsb = (advance - glyph_width) / 2`, not `lsb = 0`.
 - **A digit redesign like this is genuinely hard to get right by guessing
   or from memory of a reference image — iterate with the user directly.**
   Repeated attempts to match a reference face's digit shapes from

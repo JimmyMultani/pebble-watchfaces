@@ -76,6 +76,16 @@ width was also rescaled (600 → 420 units) to match the new letters' tighter
 box — left at its original width, a word gap (e.g. the date row's `"JUL
 30"`) read visibly oversized next to the new glyphs.
 
+The intended spacing convention is exactly **1 grid cell** between adjacent
+characters (a character `N` cells wide gets an advance of `N + 1` cells).
+Pebble's font pipeline rasterizes with FreeType's monochrome hinting target,
+which inflated this to roughly 4x too wide at 32px/24px specifically (14px
+and 112px were unaffected) — a FreeType autohint quirk reacting to this
+font's uniform synthetic stem widths, not a font-file bug. Fixed with a
+per-resource `"trackingAdjust"` in `package.json` (`-6` at 32px, `-4` at
+24px) rather than touching the glyphs themselves. See the `CLAUDE.md`
+gotcha for the full measurement methodology if this needs revisiting.
+
 Some letters (`K`, `M`, `Q`, `V`, `W`, `X`, `Z`) have diagonal strokes built
 from cells that only touch corner-to-corner, not edge-to-edge — visually
 similar to the isolated-dot failure mode below. Confirmed via an on-device

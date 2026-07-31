@@ -257,6 +257,51 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   sizes) — a quick on-device screenshot is cheap insurance before trusting
   a diagonal glyph shape at the smallest font size it'll actually render
   at.
+- **Pebble's font resource pipeline rasterizes with FreeType's monochrome
+  hinting target (`FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO`,
+  `sdk-core/pebble/common/tools/font/fontgen.py`), not the antialiased
+  path a Pillow preview uses — and for a custom `fontTools`-authored font
+  with no real hint program, this target can make FreeType's autohinter
+  snap glyph advances to a size-specific value wildly different from the
+  font's own `hmtx`.** After the digit and alphabet grid redesigns above,
+  the user flagged real, visible extra spacing between letters in the date
+  row (`"JUL 30"`) — measuring on-device screenshots (pixel-column
+  projection via Pillow/numpy, not eyeballing) showed a consistent **+6px**
+  gap beyond what the glyphs' `hmtx` advance should produce, but *only* at
+  `pixelHeight` 32 and 24 (`FONT_VISITOR_TT1_32`/`_24`) — the 14px badge
+  font and 112px time font were unaffected. Root-caused by calling
+  FreeType directly (`freetype-py`, same flags as `fontgen.py`) at each
+  pixel size: at the broken sizes, nearly every patched glyph — regardless
+  of its actual design width (`J`, `M`, `0`, `space`, ...) — snaps to the
+  *same* rounded advance (19px @ 32, 14px @ 24), while a Pillow render or
+  FreeType's default (non-mono) load target reproduces the intended
+  `hmtx`-scaled value exactly. This is FreeType's autohinter reacting to
+  our synthetic square-cell outlines (uniform stem width across every
+  glyph, no typical serif/x-height structure), not a `prep`/`cvt`
+  single-width table in the font — confirmed by stripping `fpgm`/`prep`
+  and every glyph's hint program entirely (`fontTools`, empty
+  `ttProgram.Program()`) and finding the exact same broken values, so
+  there's no font-internal hinting table to patch out. One glyph (`1`,
+  much narrower ink than the rest) hinted in the *opposite* direction
+  (smaller, not larger) in an isolated `freetype-py` probe — worth noting
+  if this regresses, but it did **not** show up as a visible problem
+  on-device (a `"JUL 11"` screenshot — the worst case, two `1`s back to
+  back — rendered with the same clean, uniform gap as everything else, so
+  trust the on-device screenshot over an isolated per-glyph FreeType
+  probe if the two disagree). **Fix:** Pebble's font resource JSON
+  supports a per-resource `"trackingAdjust"` integer field (read by
+  `resource_generator_font.py`, added to every glyph's already-hinted
+  advance) — set `"trackingAdjust": -6` on `FONT_VISITOR_TT1_32` and `-4`
+  on `FONT_VISITOR_TT1_24` in `package.json` (values derived from the
+  measured delta at each size) to cancel the autohint inflation exactly.
+  Confirmed via pixel-column measurement post-fix: gap dropped from 8px to
+  the intended 2px at 32px, matching the 1-grid-cell spacing convention
+  used everywhere else in this font. **If any glyph set in this font gets
+  redrawn again, or a new pixelHeight is added, re-measure with this same
+  method** (`freetype-py`, `FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO` vs.
+  default load, at the actual pixel size) rather than assuming Pillow's
+  antialiased preview or the raw `hmtx` values predict on-device spacing —
+  they didn't, at exactly the sizes this watchface's date row uses.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

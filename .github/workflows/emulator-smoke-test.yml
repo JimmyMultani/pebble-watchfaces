@@ -33,6 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         watchface: ${{ fromJson(needs.discover.outputs.watchfaces) }}
+        platform: [gabbro, emery]
     steps:
       - uses: actions/checkout@v4
 
@@ -76,7 +77,7 @@ jobs:
         if: steps.pebble-sdk-cache.outputs.cache-hit != 'true'
         run: pebble sdk install ${{ steps.versions.outputs.pebble_sdk }}
 
-      - name: Build, install, and verify ${{ matrix.watchface }} stays alive on gabbro
+      - name: Build, install, and verify ${{ matrix.watchface }} stays alive on ${{ matrix.platform }}
         working-directory: watchfaces/${{ matrix.watchface }}
         env:
           SDL_VIDEODRIVER: dummy
@@ -95,7 +96,7 @@ jobs:
             pkill -9 -f pypkjs || true
             sleep 2
 
-            timeout 90 pebble install --emulator gabbro 2>&1 | tee "/tmp/install-$attempt.log"
+            timeout 90 pebble install --emulator ${{ matrix.platform }} 2>&1 | tee "/tmp/install-$attempt.log"
             install_status=${PIPESTATUS[0]}
             echo "::endgroup::"
 
@@ -119,35 +120,35 @@ jobs:
           # names collide with a Message `keys` array) — the install itself can succeed even
           # when the app crashes moments later.
           sleep 3
-          if ! timeout 15 pebble screenshot --emulator gabbro "/tmp/${{ matrix.watchface }}-screenshot.png"; then
+          if ! timeout 15 pebble screenshot --emulator ${{ matrix.platform }} "/tmp/${{ matrix.watchface }}-${{ matrix.platform }}-screenshot.png"; then
             echo "::error::pebble screenshot failed or timed out after a successful install — the app likely crashed or is boot-looping. See CLAUDE.md's Message/object-literal gotcha."
             exit 1
           fi
 
-          echo "${{ matrix.watchface }} installed on gabbro and confirmed alive."
+          echo "${{ matrix.watchface }} installed on ${{ matrix.platform }} and confirmed alive."
 
       - name: Upload screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.watchface }}-gabbro-screenshot
-          path: /tmp/${{ matrix.watchface }}-screenshot.png
+          name: ${{ matrix.watchface }}-${{ matrix.platform }}-screenshot
+          path: /tmp/${{ matrix.watchface }}-${{ matrix.platform }}-screenshot.png
           if-no-files-found: ignore
 
       - name: Record result
         if: always()
         run: |
           success=false
-          [ -f "/tmp/${{ matrix.watchface }}-screenshot.png" ] && success=true
-          jq -n --arg watchface "${{ matrix.watchface }}" --argjson success "$success" \
-            '{watchface: $watchface, success: $success}' > "/tmp/${{ matrix.watchface }}-status.json"
+          [ -f "/tmp/${{ matrix.watchface }}-${{ matrix.platform }}-screenshot.png" ] && success=true
+          jq -n --arg watchface "${{ matrix.watchface }}" --arg platform "${{ matrix.platform }}" --argjson success "$success" \
+            '{watchface: $watchface, platform: $platform, success: $success}' > "/tmp/${{ matrix.watchface }}-${{ matrix.platform }}-status.json"
 
       - name: Upload result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.watchface }}-status
-          path: /tmp/${{ matrix.watchface }}-status.json
+          name: ${{ matrix.watchface }}-${{ matrix.platform }}-status
+          path: /tmp/${{ matrix.watchface }}-${{ matrix.platform }}-status.json
 
   report:
     needs: [discover, smoke-test]
@@ -167,7 +168,7 @@ jobs:
       - name: Download screenshots
         uses: actions/download-artifact@v4
         with:
-          pattern: '*-gabbro-screenshot'
+          pattern: '*-screenshot'
           path: screenshots
           merge-multiple: true
         continue-on-error: true
@@ -199,28 +200,46 @@ jobs:
           {
             echo "## Emulator smoke test results"
             echo
-            echo "| Watchface | Result |"
-            echo "|---|---|"
+            echo "| Watchface | Platform | Result |"
+            echo "|---|---|---|"
             for f in statuses/*.json; do
               [ -e "$f" ] || continue
               watchface=$(jq -r .watchface "$f")
+              platform=$(jq -r .platform "$f")
               success=$(jq -r .success "$f")
               if [ "$success" = "true" ]; then
-                echo "| $watchface | ✅ passed |"
+                echo "| $watchface | $platform | ✅ passed |"
               else
-                echo "| $watchface | ❌ failed |"
+                echo "| $watchface | $platform | ❌ failed |"
               fi
             done
 
             if [ "${{ steps.check-screenshots.outputs.has_screenshots }}" = "true" ]; then
               echo
               path="pr-${{ github.event.pull_request.number }}"
-              for f in screenshots/*.png; do
-                [ -e "$f" ] || continue
-                name=$(basename "$f")
-                # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
-                # github.com blob URL with ?raw=true renders through the viewer's own session.
-                echo "![${name}](https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}/${name}?raw=true)"
+              # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
+              # github.com blob URL with ?raw=true renders through the viewer's own session.
+              base_url="https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}"
+
+              watchfaces=$(jq -r .watchface statuses/*.json | sort -u)
+              for watchface in $watchfaces; do
+                echo "### $watchface"
+                echo
+                echo "<table><tr>"
+                for platform in gabbro emery; do
+                  name="${watchface}-${platform}-screenshot.png"
+                  echo "<td align=\"center\">"
+                  echo
+                  if [ -e "screenshots/$name" ]; then
+                    echo "![${name}](${base_url}/${name}?raw=true)"
+                  else
+                    echo "_no screenshot_"
+                  fi
+                  echo
+                  echo "$platform</td>"
+                done
+                echo "</tr></table>"
+                echo
               done
             fi
           } > comment.md

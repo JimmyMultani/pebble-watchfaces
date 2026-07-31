@@ -33,7 +33,11 @@
       "weatherUseFahrenheit",
       "weatherTemp",
       "weatherIconIndex",
-      "requestWeatherUpdate"
+      "requestWeatherUpdate",
+      "themeMode",
+      "colorBackground",
+      "colorText",
+      "colorAccent"
     ],
     "resources": {
       "media": [

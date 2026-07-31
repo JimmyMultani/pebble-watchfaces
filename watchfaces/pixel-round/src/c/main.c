@@ -9,9 +9,7 @@
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
 #define NO_HEART_RATE_READING INT32_MIN
-#define BADGE_PADDING 5
 #define BADGE_EDGE_MARGIN 5
-#define BRACKET_LEG 6
 #define TIME_ROW_HEIGHT 56
 #define TIME_ROW_GAP 8
 #define DATE_ROW_HEIGHT 14
@@ -65,6 +63,15 @@ static bool s_weather_visible = true;
 static SlotType s_left_slot = SLOT_HEART;
 static SlotType s_bottom_slot = SLOT_BATTERY;
 static bool s_use_fahrenheit = false;
+// Background/text/accent are user-configurable via Clay (see custom-clay.js
+// for the Dark/Light preset picker); accent only ever highlights the hour
+// row (see draw_time), everything else -- date, minutes, badge icons/text,
+// corner brackets -- uses the text color. Defaults here match this repo's
+// shipped Dark preset and are overridden by inbox_received_callback once
+// Clay sends real values, same as the other settings below.
+static GColor s_color_background;
+static GColor s_color_text;
+static GColor s_color_accent;
 static int32_t s_weather_temp = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
 static int32_t s_steps_count = NO_STEPS_READING;
@@ -101,25 +108,35 @@ static SafeArea safe_area_for(GRect bounds) {
 // Drawing helpers
 // ============================================================================
 
-static void draw_corner_brackets(GContext *ctx, GRect box) {
-  graphics_context_set_stroke_color(ctx, GColorWhite);
-  graphics_context_set_stroke_width(ctx, 1);
+// The icon bitmaps (weather/steps/battery/heart) are declared with
+// memoryFormat "8Bit" in package.json and are hard-alpha-thresholded PNGs
+// (fully opaque or fully transparent, no soft edges -- see CLAUDE.md), so
+// every opaque pixel's GColor8 byte has its top 2 (alpha) bits set
+// regardless of its RGB. That means recoloring is safe to do by stomping
+// any opaque byte with the target color's own .argb (alpha bits included)
+// and leaving transparent (0x00) bytes untouched -- no palette remap
+// needed, since 8Bit format has no palette table to remap in the first
+// place. GCompOpSet then draws each bitmap using this stored color as-is.
+static void retint_bitmap_to_color(GBitmap *bitmap, GColor color) {
+  GRect bounds = gbitmap_get_bounds(bitmap);
+  uint8_t *data = gbitmap_get_data(bitmap);
+  uint16_t stride = gbitmap_get_bytes_per_row(bitmap);
+  for (int16_t y = 0; y < bounds.size.h; y++) {
+    uint8_t *row = data + y * stride;
+    for (int16_t x = 0; x < bounds.size.w; x++) {
+      if (row[x] & 0xC0) {
+        row[x] = color.argb;
+      }
+    }
+  }
+}
 
-  int16_t x0 = box.origin.x, y0 = box.origin.y;
-  int16_t x1 = box.origin.x + box.size.w, y1 = box.origin.y + box.size.h;
-
-  // Top-left
-  graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x0 + BRACKET_LEG, y0));
-  graphics_draw_line(ctx, GPoint(x0, y0), GPoint(x0, y0 + BRACKET_LEG));
-  // Top-right
-  graphics_draw_line(ctx, GPoint(x1, y0), GPoint(x1 - BRACKET_LEG, y0));
-  graphics_draw_line(ctx, GPoint(x1, y0), GPoint(x1, y0 + BRACKET_LEG));
-  // Bottom-left
-  graphics_draw_line(ctx, GPoint(x0, y1), GPoint(x0 + BRACKET_LEG, y1));
-  graphics_draw_line(ctx, GPoint(x0, y1), GPoint(x0, y1 - BRACKET_LEG));
-  // Bottom-right
-  graphics_draw_line(ctx, GPoint(x1, y1), GPoint(x1 - BRACKET_LEG, y1));
-  graphics_draw_line(ctx, GPoint(x1, y1), GPoint(x1, y1 - BRACKET_LEG));
+static void retint_icons(GColor color) {
+  retint_bitmap_to_color(s_weather_icons_bitmap, color);
+  retint_bitmap_to_color(s_steps_icon_bitmap, color);
+  retint_bitmap_to_color(s_battery_icon_bitmap, color);
+  retint_bitmap_to_color(s_battery_icon_charging_bitmap, color);
+  retint_bitmap_to_color(s_heart_icon_bitmap, color);
 }
 
 static void draw_date(GContext *ctx, GRect bounds) {
@@ -132,7 +149,7 @@ static void draw_date(GContext *ctx, GRect bounds) {
   // Centered in the space between the top edge and the top of the hour
   // row, not a fixed offset -- see time_row1_top_for.
   int16_t date_top = (time_row1_top_for(bounds) - DATE_ROW_HEIGHT) / 2;
-  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_context_set_text_color(ctx, s_color_text);
   GRect frame = GRect(0, date_top, bounds.size.w, DATE_ROW_HEIGHT);
   graphics_draw_text(ctx, buf, s_date_font, frame, GTextOverflowModeFill,
                       GTextAlignmentCenter, NULL);
@@ -150,25 +167,27 @@ static void draw_time(GContext *ctx, GRect bounds) {
   int16_t time_row1_top = time_row1_top_for(bounds);
   int16_t time_row2_top = time_row1_top + TIME_ROW_HEIGHT + TIME_ROW_GAP;
 
-  graphics_context_set_text_color(ctx, GColorWhite);
+  // Accent color highlights the hour row only; minutes use the base text
+  // color, same as everything else on the face.
+  graphics_context_set_text_color(ctx, s_color_accent);
   graphics_draw_text(ctx, hours, s_time_font,
                       GRect(0, time_row1_top, bounds.size.w, TIME_ROW_HEIGHT),
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  graphics_context_set_text_color(ctx, s_color_text);
   graphics_draw_text(ctx, minutes, s_time_font,
                       GRect(0, time_row2_top, bounds.size.w, TIME_ROW_HEIGHT),
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-// Narrow corner-bracket badge: icon above a text value, centered in the gap
-// between the time block's measured edge and the safe circle's edge on the
-// given side, at the screen's true vertical center — where the inscribed
-// circle is at its widest. Shared by the weather (right) and battery (left)
-// badges. content_width is measured once across *both* badges by the
-// caller (see canvas_update_proc) and passed in here, rather than each
-// badge sizing its own bracket box from its own text -- otherwise a wider
-// value on one side (e.g. weather's "-15°C" vs. a "100" bpm reading) makes
-// that badge visibly bigger than its counterpart instead of the two
-// matching.
+// Narrow badge: icon above a text value, centered in the gap between the
+// time block's measured edge and the safe circle's edge on the given side,
+// at the screen's true vertical center — where the inscribed circle is at
+// its widest. Shared by the weather (right) and left-slot badges.
+// content_width is measured once across *both* badges by the caller (see
+// canvas_update_proc) and passed in here, rather than each badge sizing
+// itself from its own text -- otherwise a wider value on one side (e.g.
+// weather's "-15°C" vs. a "100" bpm reading) makes that badge visibly
+// bigger than its counterpart instead of the two matching.
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
                                bool on_right, GBitmap *icon, int16_t icon_size,
                                const char *text, int16_t content_width) {
@@ -214,14 +233,6 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
       ctx, icon,
       GRect(column_center_x - icon_size / 2, content_top, icon_size, icon_size));
 
-  // Build each box as center +/- a single half-width rather than
-  // "center - w/2 - pad" for the left edge and "w + 2*pad" for the total
-  // width -- those two expressions only agree when content_width is even;
-  // for odd content_width the left edge truncates while the width doesn't,
-  // making the box (and the badge on the wider-content side, e.g. weather)
-  // land up to 1px off-center relative to the narrower-content badge.
-  int16_t badge_half_width = content_width / 2 + BADGE_PADDING;
-
   // graphics_text_layout_get_content_size() understates the width
   // actually needed to render longer strings (5+ characters) with this
   // font -- confirmed by A/B testing plain ASCII "AB15C": in a box sized
@@ -231,18 +242,11 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   // (A second, separate bug affects any string containing the degree
   // glyph specifically -- no amount of padding fixed that one; see
   // format_weather_text and CLAUDE.md.)
-  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_context_set_text_color(ctx, s_color_text);
   graphics_draw_text(
       ctx, text, s_badge_font,
       GRect(column_center_x - text_size.w / 2 - 20, content_top + icon_size + 2, text_size.w + 40, text_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-
-  GRect badge_box = GRect(
-      column_center_x - badge_half_width,
-      content_top - BADGE_PADDING,
-      2 * badge_half_width,
-      content_height + 2 * BADGE_PADDING);
-  draw_corner_brackets(ctx, badge_box);
 }
 
 static void format_weather_text(char *buf, size_t len) {
@@ -382,7 +386,7 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
   // relying on any implicit centering the old font's ascent/descent used
   // to give.
   int16_t text_top = row_top + (icon_size - text_size.h) / 2;
-  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_context_set_text_color(ctx, s_color_text);
   // Generously padded width, not the tight measured value -- see the
   // graphics_text_layout_get_content_size gotcha in draw_narrow_badge;
   // the same understated-width behavior can drop this row's leading
@@ -408,7 +412,7 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   GRect bounds = layer_get_bounds(layer);
   SafeArea area = safe_area_for(bounds);
 
-  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_context_set_fill_color(ctx, s_color_background);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   draw_date(ctx, bounds);
@@ -484,6 +488,29 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
       s_weather_icon_index = index;
     }
+  }
+
+  // Clay's `color` fields always send an integer (unlike `select`'s string
+  // values -- see the leftSlotType/bottomSlotType comment above), so
+  // GColorFromHEX can consume the tuple's int32 directly. themeMode itself
+  // is intentionally not read here -- it's a config-page-only convenience
+  // that fills in these three color pickers with a preset (see
+  // custom-clay.js); the watch only ever cares about the resulting colors.
+  Tuple *bg_tuple = dict_find(iterator, MESSAGE_KEY_colorBackground);
+  if (bg_tuple) {
+    s_color_background = GColorFromHEX(bg_tuple->value->int32);
+    window_set_background_color(s_main_window, s_color_background);
+  }
+
+  Tuple *text_tuple = dict_find(iterator, MESSAGE_KEY_colorText);
+  if (text_tuple) {
+    s_color_text = GColorFromHEX(text_tuple->value->int32);
+    retint_icons(s_color_text);
+  }
+
+  Tuple *accent_tuple = dict_find(iterator, MESSAGE_KEY_colorAccent);
+  if (accent_tuple) {
+    s_color_accent = GColorFromHEX(accent_tuple->value->int32);
   }
 
   layer_mark_dirty(s_canvas_layer);
@@ -579,6 +606,7 @@ static void main_window_load(Window *window) {
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
   s_heart_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
+  retint_icons(s_color_text);
 
   s_canvas_layer = layer_create(bounds);
   layer_set_update_proc(s_canvas_layer, canvas_update_proc);
@@ -601,8 +629,14 @@ static void main_window_unload(Window *window) {
 }
 
 static void init() {
+  // Dark preset defaults (see custom-clay.js); overridden once Clay sends
+  // real values via inbox_received_callback, same as the other settings.
+  s_color_background = GColorBlack;
+  s_color_text = GColorFromRGB(170, 170, 255);
+  s_color_accent = GColorFromRGB(0, 255, 255);
+
   s_main_window = window_create();
-  window_set_background_color(s_main_window, GColorBlack);
+  window_set_background_color(s_main_window, s_color_background);
   window_set_window_handlers(s_main_window, (WindowHandlers) {
     .load = main_window_load,
     .unload = main_window_unload,

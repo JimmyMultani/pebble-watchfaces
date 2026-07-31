@@ -46,74 +46,105 @@ compositor's `module.draw(renderer, ctx)` shape and the vendored skill's
 own `templates/static-watchface.c` pattern, rather than composing many
 separate `TextLayer`/`BitmapLayer` instances.
 
-Visitor TT1 has real metrics quirks at large point sizes (documented in the
-top-level `CLAUDE.md`) — the `TIME_ROW1_TOP`/`TIME_ROW2_TOP`/`DATE_ROW_TOP`
-constants at the top of `main.c` are empirically calibrated via a
-screenshot pixel-scan, not derived analytically. Re-measure them (fresh
-`pebble kill && pebble wipe && pebble install` + `pebble screenshot`,
-compare against a Pillow row/column-scan) if the font, row height, or row
-count changes.
+The `TIME_ROW1_TOP`/`TIME_ROW2_TOP`/`DATE_ROW_TOP` constants at the top of
+`main.c` are direct stacking math (date height + gap + time height), not
+empirical fudge factors — see "PixelRound.ttf" below for why that's
+possible now. They're still per-platform and still worth re-measuring via
+a screenshot pixel-scan if the font, row height, or row count changes;
+gabbro in particular is a real 260×260 display (`PBL_DISPLAY_WIDTH`/
+`_HEIGHT` in the SDK's platform config), not the 180×180 a Pebble Round's
+name might suggest — check `pebble_sdk_platform.pebble_platforms` rather
+than assuming.
 
-The left/bottom slots and the weather badge use a dedicated smaller font
-(`FONT_VISITOR_TT1_18`, `s_badge_font`) for their values — on `emery`
+The left/bottom slots and the weather badge share a dedicated smaller font
+(`FONT_PIXEL_ROUND_14`, `s_badge_font`) for their values — on `emery`
 (rectangular, narrower than `gabbro`'s inscribed-circle safe area) a
-4-5 character value at 24px is wide enough to visually overlap the time
-digits. 18px was chosen (bumped up from the original 14px) as one of the
-few sizes with no FreeType mono-hinting advance-width inflation (see
-"Digits and letters" below) and was stress-tested on `emery` with the
-widest realistic values in every slot at once (`"100"` battery left,
-`"100"` battery bottom, `"-15°C"` weather right) with clean margins. See
-the `CLAUDE.md` gotcha on this if extending any slot's content further.
+4-5 character value at a too-large size is wide enough to visually overlap
+the time digits; 14px is stress-tested clean with the widest realistic
+value in every slot at once (`"100"` battery left, `"88888"` steps bottom,
+`"-15F"` weather right). See the `CLAUDE.md` gotcha if extending any
+slot's content further, and the note below on `graphics_draw_text` silently
+dropping a long string's leading character.
 
-## Digits and letters: solid grid
+## PixelRound.ttf: a purpose-built font, not a patched stock one
 
-`VisitorTT1.ttf`'s ten digit glyphs (`zero`–`nine`) and all 26 uppercase
-letters (`A`–`Z`) are redrawn as a solid grid — 5 columns by 7 rows for
-digits and most letters, 7 columns by 7 rows for `M`/`W` to fit their
-zigzag — each "on" cell a full square filling its cell edge-to-edge, so
-adjacent "on" cells merge into one connected shape. The zero includes the
-classic dot-matrix-style slashed zero (a stepped diagonal band through the
-counter), and every digit/letter shape was hand-matched against a reference
-image (see git history on this file's `resources/fonts/VisitorTT1.ttf` and
-the `fontTools` patch approach below) since guessing exact shapes from an
-image took several rounds to get right. The stock `space` glyph's advance
-width was also rescaled (600 → 420 units) to match the new letters' tighter
-box — left at its original width, a word gap (e.g. the date row's `"JUL
-30"`) read visibly oversized next to the new glyphs.
+Earlier iterations patched individual glyphs into a stock font
+(`VisitorTT1.ttf`, 227 glyphs, 32.5KB) inherited from the pre-migration
+Alloy version. Once every glyph actually used in this app (`A`–`Z`,
+`0`–`9`, space, `-` — 38 total) had been redrawn or was a deliberate fresh
+design, there was no reason to keep dragging along the other ~188 unused
+stock glyphs (accented Latin, punctuation, ligatures) — they were still
+contributing to the compiled resource size (`glyf` + `hdmx`, which scale
+with total glyph count, were 87% of the file) for characters this
+watchface never draws. `PixelRound.ttf` (built from scratch by
+`scripts/build_font.py` via `fontTools.fontBuilder.FontBuilder` — run it
+directly to regenerate the font) contains exactly those 38 glyphs plus the
+mandatory `.notdef`, at **8.4KB**.
 
-The intended spacing convention is exactly **1 grid cell** between adjacent
-characters (a character `N` cells wide gets an advance of `N + 1` cells).
-Pebble's font pipeline rasterizes with FreeType's monochrome hinting target,
-which inflated this to roughly 4x too wide at 32px/24px specifically (14px
-and 112px were unaffected) — a FreeType autohint quirk reacting to this
-font's uniform synthetic stem widths, not a font-file bug. Fixed with a
-per-resource `"trackingAdjust"` in `package.json` (`-6` at 32px, `-4` at
-24px) rather than touching the glyphs themselves. See the `CLAUDE.md`
-gotcha for the full measurement methodology if this needs revisiting.
+Every digit and letter is a solid grid — 5 columns by 7 rows for most
+glyphs, 7 columns by 7 rows for `M`/`W` to fit their zigzag — each "on"
+cell a full square filling its cell edge-to-edge, so adjacent "on" cells
+merge into one connected shape. `-` is a simple new design in the same
+style (a short middle bar). The zero keeps the classic dot-matrix-style
+slashed zero (a stepped diagonal band through the counter).
 
-Some letters (`K`, `M`, `Q`, `V`, `W`, `X`, `Z`) have diagonal strokes built
-from cells that only touch corner-to-corner, not edge-to-edge — visually
-similar to the isolated-dot failure mode below. Confirmed via an on-device
-14px screenshot (the smallest size used) that these render cleanly with no
-checkerboard artifacts: corner-touching cells still share a vertex, unlike
-the fully-gapped dots/`%`-glyph case, which had no touching neighbor at
-all.
+**There's no `°` (degree) glyph, deliberately.** `graphics_draw_text`
+silently drops the *leading* character of any string containing it in a
+narrow badge box — confirmed by extensive A/B testing (box
+width/position/alignment, forcing the glyph's bounding box to match every
+other glyph's) that all failed to fix it, while an identical-length
+ASCII-only string in the exact same box rendered correctly every time. The
+weather badge shows a bare number for Celsius (already the implicit
+default) and a number + `F` for Fahrenheit — same treatment as the
+battery value's dropped `%`, working around the display rather than the
+underlying rendering bug. See the `CLAUDE.md` gotcha for the full
+elimination process if this ever needs revisiting.
 
-An earlier attempt used a true dot-matrix look instead — small separated
-dot/circle shapes with a visible gap, one per grid cell — which looked
-right at the 112px time size but rasterized into a broken checkerboard at
-smaller sizes (32px date, 14px badges): each dot is only 1-3 physical
-pixels there, almost entirely "edge" with no solid interior for Pebble's
-renderer to anti-alias cleanly. The current solid-fill design avoids this
-entirely and works at every size actually used, with no separate font file
-needed. This same failure mode turned out to be a **pre-existing** bug in
-this font's stock `%` glyph (two tiny circular "holes"), confirmed to
-break at every size actually tested — the battery value drops the `%`
-suffix rather than trying to fix that glyph. See the `CLAUDE.md` gotchas
-for the full account, including two easy-to-miss follow-on mistakes (cells
-must be perfectly square, and each patched glyph's advance width needs
-updating to match its new outline width — see the same `fontTools` patch
-script pattern for both).
+**`unitsPerEm` is `490` (`= 7 cells × 70 units`), and the 7-row grid fills
+the entire em** — glyph ink runs from `y=0` to `y=490` with zero reserved
+headroom above or below. This means `pixelHeight` in a `package.json` font
+resource entry now equals the *actual rendered glyph height in pixels*,
+exactly — e.g. `pixelHeight: 56` really is a 56px-tall glyph. The old
+`VisitorTT1.ttf`-based font only filled about half its `1000`-unit em
+(a `490`-unit-tall glyph design left over from an earlier iteration,
+carried through unchanged), so `pixelHeight: 112` actually rendered at
+~55px — a confusing, indirect relationship that this rebuild removes.
+Only `unitsPerEm` being a multiple of 7 makes this land on whole pixels
+consistently; see the `CLAUDE.md` gotcha for the algebra if this ratio
+ever needs to change.
+
+**Every `pixelHeight` used in this app's resources is a multiple of 7**
+(`14`, `56`) so each grid cell lands on an exact integer number of physical
+pixels (`70/490 × pixelHeight`, i.e. `pixelHeight / 7`). This isn't just
+tidiness: a non-multiple (`16` was tried for the date row) can round two
+*adjacent* "on" cells' shared edge to different pixel boundaries — each
+cell is its own independent rectangle contour in the font, not merged into
+one polygon — producing a visible 1px gap splitting what should be one
+solid connected stroke (caught on the date row's `1`, whose 3-cell-wide
+flag rendered as `####` + a stray gap + `##`). Confirmed via `freetype-py`
+that `14`/`56` are also clean sizes with no FreeType mono-hinting
+advance-width anomaly (a separate, size-specific FreeType autohint quirk
+this font is prone to — see `CLAUDE.md`).
+
+**`graphics_draw_text` renders ink starting at *exactly* the `GRect`'s top
+edge** with this font (a direct consequence of `ascent == pixelHeight`,
+`descent == 0` — there's no reserved margin for the renderer to center
+text within). This is a real behavior change from the old font (which had
+unused headroom that accidentally provided vertical margin) and affects
+every hardcoded Y position in `main.c`, not just the row-top constants:
+`draw_wide_row`'s icon+text pairing needed an explicit
+`row_top + (icon_size - text_size.h) / 2` to keep the value vertically
+centered against its icon, where the old font's implicit centering used to
+paper over the same math being absent.
+
+**`graphics_text_layout_get_content_size` understates the width actually
+needed to render a 5+ character value with this font.** A `GRect` sized to
+exactly the measured width (plus a couple of px) drops the string's
+leading character; padded generously wider (confirmed working: measured
+width + 40px, split evenly on both sides), all characters render. Both
+`draw_narrow_badge` and `draw_wide_row` use generous fixed padding rather
+than the tight measured value for this reason — not (only) a visual
+choice.
 
 ## Settings
 
@@ -142,8 +173,10 @@ slot via settings:
   (`battery-icon-charging.png`) rather than appending to the text, so the
   value's width never grows past `"100"` (a `"+"` suffix was tried first
   and measured wide enough to overlap the time digits on `emery`). Shown
-  as a bare number, no `%` — the font's stock `%` glyph has a rendering bug
-  at every size tested (see "Digits" above).
+  as a bare number, no `%` — the battery icon already makes the value's
+  meaning clear, and `PixelRound.ttf` doesn't include a `%` glyph at all
+  (the original stock font's `%` had a checkerboard rendering bug at every
+  size tested, one of the reasons this app moved off it entirely).
 
 Both heart rate and step-count emulator injection
 (`emu-heart-rate`/`emu-steps`) are confirmed non-functional in this
@@ -173,7 +206,8 @@ src/c/main.c                   Watch-side C: canvas rendering, AppMessage, setti
 src/pkjs/index.js              PebbleKit JS (phone-side) entry point
 src/pkjs/config.js             Clay settings schema (phone-side config webview)
 src/pkjs/weather.js            Phone-side weather fetch + icon mapping
-resources/fonts/VisitorTT1.ttf Custom pixel font (time/date/badges text), digits redrawn as solid 5x7 grid
+resources/fonts/PixelRound.ttf  Custom pixel font (time/date/badges text), built from scratch — see scripts/build_font.py
+scripts/build_font.py          Regenerates PixelRound.ttf from its glyph patterns
 resources/images/weather-icons.png  8-cell weather icon sprite strip
 resources/images/steps-icon.png     Steps complication footprint icon
 resources/images/battery-icon.png   Battery complication icon

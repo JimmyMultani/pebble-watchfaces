@@ -196,6 +196,34 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   via `tuple->value->cstring` (+ `atoi()` if it needs to become an enum/int),
   not `->value->int32` — the latter reads garbage since the tuple's actual
   type is a C-string, not an int32.
+- **Splitting a symmetric quantity into two independently-rounded halves
+  can silently break the symmetry, even when the underlying math is
+  exactly mirror-symmetric.** `draw_narrow_badge`'s horizontal position
+  (`pixel-round`'s left/right complication badges) was computed as
+  `time_block_edge = center ± A` and `safe_edge = center ± B`, each stored
+  as its own `int16_t`, then `column_center_x = (time_block_edge +
+  safe_edge) / 2`. Algebraically this reduces to `center ± (A+B)/2` on both
+  sides — perfectly symmetric — but when `(A+B)` is odd, `(A+B)/2` has a
+  `.5` remainder, and C's integer division always truncates *toward zero*.
+  Toward zero means *away* from center on the below-center side but
+  *toward* center on the above-center side, so the two sides end up 1px
+  off from each other even though the formula "looks" symmetric — a user
+  visually caught this as an uneven gap around the time digits when the
+  bug was still just 1px, small enough that it read as plausible rounding
+  noise rather than an actual defect (don't reach for "that's just
+  unavoidable rounding" as an excuse to stop looking — verify it's actually
+  unavoidable first). Fix: compute the offset from center as a **single**
+  magnitude in one division (`column_offset = (A + B) / 2`), then apply it
+  with `center + column_offset` / `center - column_offset` — the same
+  rounded magnitude is used on both sides, so truncation can't disagree
+  with itself. The same anti-pattern showed up a second time in the same
+  function: a box's left edge computed as `center - width/2 - padding`
+  while its total width was computed as `width + 2*padding` — those only
+  agree when `width` is even; for odd `width` the two expressions imply
+  different box centers. General rule for any left/right-mirrored layout:
+  derive a half-width/offset magnitude once, then build both sides from
+  that single value (`center - half`, `center + half`) — never compute two
+  full expressions independently and hope their roundings match.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

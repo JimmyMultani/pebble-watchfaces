@@ -155,11 +155,16 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
-  int16_t time_block_edge = on_right ? area.center_x + widest_digits.w / 2
-                                      : area.center_x - widest_digits.w / 2;
-  int16_t safe_edge = on_right ? area.center_x + area.safe_radius
-                                : area.center_x - area.safe_radius;
-  int16_t column_center_x = (time_block_edge + safe_edge) / 2;
+  // Compute the offset from center as a single magnitude, then apply it
+  // symmetrically (center +/- offset) -- computing "center + A" and
+  // "center + B" separately per side and dividing each independently can
+  // truncate the two sides differently even though the underlying math is
+  // symmetric: integer division truncates toward zero, which moves a
+  // below-center value away from center but an above-center value toward
+  // it, silently breaking the mirror. A single shared offset can't do that.
+  int16_t column_offset = (widest_digits.w / 2 + area.safe_radius) / 2;
+  int16_t column_center_x = on_right ? area.center_x + column_offset
+                                      : area.center_x - column_offset;
 
   GSize text_size = graphics_text_layout_get_content_size(
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -185,16 +190,24 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
       ctx, icon,
       GRect(column_center_x - icon_size / 2, content_top, icon_size, icon_size));
 
+  // Build each box as center +/- a single half-width rather than
+  // "center - w/2 - pad" for the left edge and "w + 2*pad" for the total
+  // width -- those two expressions only agree when content_width is even;
+  // for odd content_width the left edge truncates while the width doesn't,
+  // making the box (and the badge on the wider-content side, e.g. weather)
+  // land up to 1px off-center relative to the narrower-content badge.
+  int16_t badge_half_width = content_width / 2 + BADGE_PADDING;
+
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(
       ctx, text, s_badge_font,
-      GRect(column_center_x - content_width / 2 - 10, content_top + icon_size + 2, content_width + 20, text_size.h + 6),
+      GRect(column_center_x - half_padded_width, content_top + icon_size + 2, 2 * half_padded_width, text_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 
   GRect badge_box = GRect(
-      column_center_x - content_width / 2 - BADGE_PADDING,
+      column_center_x - badge_half_width,
       content_top - BADGE_PADDING,
-      content_width + 2 * BADGE_PADDING,
+      2 * badge_half_width,
       content_height + 2 * BADGE_PADDING);
   draw_corner_brackets(ctx, badge_box);
 }

@@ -335,6 +335,118 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   no leftover test code. Faster and more reliable than debugging why the
   injected AppMessage wasn't landing.
 
+- **A purpose-built font (`fontTools.fontBuilder.FontBuilder`, not a
+  patched stock file) needs its `unitsPerEm` chosen deliberately, and the
+  choice has real, non-obvious consequences beyond glyph size.**
+  `pixel-round` replaced its patched-`VisitorTT1.ttf` approach with a
+  from-scratch `PixelRound.ttf` (`scripts/build_font.py`) containing only
+  the 39 glyphs the app actually draws — 8.5KB vs. the original's 32.5KB
+  for 227 mostly-unused glyphs (`glyf`+`hdmx`, which scale with glyph
+  count, were 87% of that file). Two design choices made here have effects
+  that reach well beyond the font file itself:
+  - **`unitsPerEm = 490` (`7 rows × 70 units/cell`), with the glyph grid
+    filling the *entire* em (no reserved headroom above/below).** This
+    makes a `package.json` font resource's `pixelHeight` equal the actual
+    rendered glyph height in pixels, exactly — no more guessing a scale
+    factor (the old font only used ~49% of its `1000`-unit em, so
+    `pixelHeight: 112` actually rendered ~55px tall; see the git history
+    on this file for that whole confusing back-and-forth). The tradeoff:
+    **every `pixelHeight` used must be a multiple of 7**, or a cell's
+    physical size (`pixelHeight / 7`) lands on a fractional pixel. Each
+    "on" grid cell is its own independent rectangle contour (not merged
+    into one polygon per glyph), so two adjacent same-row "on" cells rely
+    on the rasterizer rounding their shared edge identically — at a
+    fractional cell size it doesn't always: this app's date row briefly
+    used `pixelHeight: 16` (cell `≈2.29px`) and the digit `1`'s 3-cell-wide
+    flag rendered as `####` + a **stray 1px gap** + `##`, splitting one
+    intended solid bar into two disconnected pieces. Switching to
+    `pixelHeight: 14` (cell `= 2px` exactly, also `2×7`) fixed it
+    immediately — confirmed by re-scanning the raw pixel rows, not just
+    eyeballing a screenshot. Before adding any new `pixelHeight`, check
+    `pixelHeight % 7 == 0` first; if it must be something else, verify with
+    a raw pixel scan (`arr[y, x0:x1]` printed as `#`/`.`, not a resized
+    crop, which can visually mask a 1px gap) that no multi-cell run in an
+    actual rendered glyph has an unexpected internal gap.
+  - **`ascent = pixelHeight`, `descent = 0` means `graphics_draw_text`
+    renders ink starting at *exactly* the given `GRect`'s top edge**, with
+    no implicit vertical centering or margin. The old stock font's mostly-
+    unused em (headroom above and below the ~49%-tall glyph) had been
+    accidentally providing exactly that margin, and every hardcoded Y
+    position in `main.c` had been empirically calibrated around it without
+    that being obvious from the code. Swapping fonts made the date row
+    disappear entirely — not corrupted, just fully painted over, because
+    the time digits (drawn after the date, per `canvas_update_proc`'s call
+    order) now started at the very top of their much-taller `GRect` instead
+    of somewhere lower, extending down over the date row's box. Any box
+    taller than its text no longer "centers" the text within it with this
+    font; every Y position needs to be computed as direct top-of-ink
+    placement (`content_top + gap`, not "somewhere in a tall box and hope
+    it centers"). This also broke icon/text vertical alignment in
+    `draw_wide_row` (bottom slot: icon beside value) — fixed with an
+    explicit `row_top + (icon_size - text_size.h) / 2`, since the old
+    font's implicit centering had been doing this by accident. Note
+    `draw_narrow_badge` (icon *above* value, not beside) didn't need this
+    fix — stacking top-to-bottom already matches top-anchored rendering;
+    only side-by-side vertical alignment was affected.
+- **gabbro's actual display is 260×260, not 180×180** — confirmed via
+  `pebble_sdk_platform.pebble_platforms['gabbro']`
+  (`PBL_DISPLAY_WIDTH`/`_HEIGHT`), not assumed from "Pebble Round" naming
+  or memory. Recomputing `TIME_ROW1_TOP`/`TIME_ROW2_TOP`/`DATE_ROW_TOP` for
+  the new top-anchored font (above) used the wrong assumed height (180) on
+  the first pass — the numbers still *looked* plausible in a screenshot
+  (nothing overlapped or clipped), but the time block centered on `y=90`
+  instead of the real `area.center_y` (`260/2=130`), 40px off from where
+  the left/right badges (which read `bounds.size.h` correctly at runtime
+  via `SafeArea`) were actually centered — a real "time doesn't look
+  vertically centered" bug that only showed up as a subtle mismatch
+  against the badges, not an obvious rendering error. **Check the actual
+  platform dimensions in the SDK before hand-deriving any layout constant
+  from a screen size** — don't assume a platform's colloquial name (Round,
+  Rect, etc.) implies a specific resolution.
+- **`graphics_text_layout_get_content_size` understates the width actually
+  needed to render a 5+ character string with `PixelRound.ttf`, and a
+  `GRect` sized tightly to that measured width makes `graphics_draw_text`
+  silently drop the string's *leading* character.** Found while making
+  `pixel-round`'s left/right badges share one bracket width (a user
+  request: "the side complications should be the same width") — the
+  worst-case stress string `"-15°C"` (weather, Fahrenheit-off default)
+  rendered as `"15°C"`, missing the `-`. Root-caused via extensive
+  elimination, in order: (1) box touching the exact screen edge — ruled
+  out, still broke with a 5px margin; (2) `GTextAlignmentCenter` — ruled
+  out, switching to `GTextAlignmentLeft` with a box sized to exactly
+  `text_size.w` didn't help; (3) plain ASCII of the same length
+  (`"AB15C"`) in an identically-tight box *also* dropped its leading
+  character — this was the actual breakthrough, proving the bug wasn't
+  about the degree sign, UTF-8, or centering math at all, just about box
+  width being too close to the (understated) measured value for longer
+  strings. Padding the box generously (measured width + 40px, confirmed
+  working) fixed `"AB15C"` completely. Verify any fix like this the same
+  way: confirm the *exact byte content* reaching `graphics_draw_text` is
+  correct first (`APP_LOG` the raw bytes) before assuming the rendering
+  call itself is misbehaving — several earlier, wrong theories in this
+  investigation would have been caught sooner by checking that first.
+- **`graphics_draw_text` silently drops a string's leading character
+  whenever it contains this font's `°` (degree) glyph specifically — a
+  second, separate bug from the one above, discovered because fixing the
+  first one (generous box padding) didn't fix `"-15°C"`.** Tried and
+  confirmed unhelpful, in order: wider box (fixed the ASCII case, not
+  this one), `GTextAlignmentLeft` instead of `Center`, doubling the
+  padding again, and forcing the glyph's TrueType bounding box to span the
+  full `0..unitsPerEm` range like every other glyph (via a 1×1-unit
+  invisible anchor square in `scripts/build_font.py` — a real, if
+  ultimately insufficient, difference: the degree glyph's ink only
+  occupies the grid's top 3 rows, giving it a shorter bounding box than
+  any other glyph). None of it fixed this specific glyph. Resolved by
+  removing `°` from the font and the weather display entirely — same
+  treatment this codebase already gives the stock font's buggy `%` glyph
+  (bare number for Celsius, already the implicit default; `<N>F` for
+  Fahrenheit) — rather than continuing to chase a Pebble-internal
+  rendering bug with no more diagnostic leverage available from
+  application code. If a future watchface genuinely needs a degree symbol
+  with this font/pipeline, expect to hit this again; a manually-drawn
+  circle (`graphics_draw_circle`) instead of a font glyph is the untried
+  next option.
+
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 
 The notes below were hard-won debugging `pixel-round`'s original Alloy

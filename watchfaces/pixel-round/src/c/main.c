@@ -10,8 +10,11 @@
 #define NO_STEPS_READING INT32_MIN
 #define NO_HEART_RATE_READING INT32_MIN
 #define BADGE_PADDING 5
+#define BADGE_EDGE_MARGIN 5
 #define BRACKET_LEG 6
-#define TIME_ROW_HEIGHT 120
+#define TIME_ROW_HEIGHT 56
+#define TIME_ROW_GAP 8
+#define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 
 // Which complication occupies the left/bottom slots (weather is fixed on
@@ -24,26 +27,32 @@ typedef enum {
   SLOT_BATTERY = 3,
 } SlotType;
 
-// Calibrated per-platform Y offsets for the 120px-tall time row frames (see
-// CLAUDE.md's "Classic SDK gotchas" — Visitor TT1 at 112px renders its
-// glyph well below a box's top edge, an empirically-measured font-metrics
-// quirk, not a bug). Re-measure via a screenshot pixel-scan if the font,
-// row height, or row count changes.
-#if defined(PBL_ROUND)
-#define TIME_ROW1_TOP 11
-#define TIME_ROW2_TOP 82
-#define DATE_ROW_TOP 17
-#else
-#define TIME_ROW1_TOP -7
-#define TIME_ROW2_TOP 67
-#define DATE_ROW_TOP 1
-#endif
+// Time/date row positions are computed from the layer's actual bounds at
+// draw time, not hardcoded per-platform -- a previous version hardcoded
+// gabbro's height as 180 instead of its real 260 (PBL_DISPLAY_WIDTH/HEIGHT
+// -- see CLAUDE.md), silently decentering the time block. Deriving from
+// bounds.size.h directly removes that whole class of mistake. PixelRound.ttf
+// fills its entire em with glyph ink (ascent == pixelHeight, descent == 0,
+// see CLAUDE.md), so graphics_draw_text renders ink starting at *exactly*
+// the GRect's top edge -- there's no implicit margin to lean on, so every
+// row's top must be computed explicitly rather than assumed to "center
+// itself" in an oversized box.
+//
+// The time block (2 rows + TIME_ROW_GAP between them) is centered on the
+// layer's vertical center, matching the left/right badges (independently
+// centered on the same point -- see SafeArea/draw_narrow_badge). The date
+// row is centered in the space between the top edge and the top of the
+// hour row; the bottom slot row is centered between the bottom of the
+// minute row and the bottom edge (see draw_wide_row).
+static int16_t time_row1_top_for(GRect bounds) {
+  int16_t time_block_height = 2 * TIME_ROW_HEIGHT + TIME_ROW_GAP;
+  return bounds.size.h / 2 - time_block_height / 2;
+}
 
 static Window *s_main_window;
 static Layer *s_canvas_layer;
 static GFont s_time_font;
 static GFont s_date_font;
-static GFont s_small_font;
 static GFont s_badge_font;
 static GBitmap *s_weather_icons_bitmap;
 static GBitmap *s_weather_icon_bitmap;
@@ -120,8 +129,11 @@ static void draw_date(GContext *ctx, GRect bounds) {
   static char buf[16];
   snprintf(buf, sizeof(buf), "%s %02d", MONTH_ABBR[t->tm_mon], t->tm_mday);
 
+  // Centered in the space between the top edge and the top of the hour
+  // row, not a fixed offset -- see time_row1_top_for.
+  int16_t date_top = (time_row1_top_for(bounds) - DATE_ROW_HEIGHT) / 2;
   graphics_context_set_text_color(ctx, GColorWhite);
-  GRect frame = GRect(0, DATE_ROW_TOP, bounds.size.w, 34);
+  GRect frame = GRect(0, date_top, bounds.size.w, DATE_ROW_HEIGHT);
   graphics_draw_text(ctx, buf, s_date_font, frame, GTextOverflowModeFill,
                       GTextAlignmentCenter, NULL);
 }
@@ -135,12 +147,15 @@ static void draw_time(GContext *ctx, GRect bounds) {
   strftime(hours, sizeof(hours), "%H", t);
   strftime(minutes, sizeof(minutes), "%M", t);
 
+  int16_t time_row1_top = time_row1_top_for(bounds);
+  int16_t time_row2_top = time_row1_top + TIME_ROW_HEIGHT + TIME_ROW_GAP;
+
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, hours, s_time_font,
-                      GRect(0, TIME_ROW1_TOP, bounds.size.w, TIME_ROW_HEIGHT),
+                      GRect(0, time_row1_top, bounds.size.w, TIME_ROW_HEIGHT),
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
   graphics_draw_text(ctx, minutes, s_time_font,
-                      GRect(0, TIME_ROW2_TOP, bounds.size.w, TIME_ROW_HEIGHT),
+                      GRect(0, time_row2_top, bounds.size.w, TIME_ROW_HEIGHT),
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
@@ -148,10 +163,15 @@ static void draw_time(GContext *ctx, GRect bounds) {
 // between the time block's measured edge and the safe circle's edge on the
 // given side, at the screen's true vertical center — where the inscribed
 // circle is at its widest. Shared by the weather (right) and battery (left)
-// badges.
+// badges. content_width is measured once across *both* badges by the
+// caller (see canvas_update_proc) and passed in here, rather than each
+// badge sizing its own bracket box from its own text -- otherwise a wider
+// value on one side (e.g. weather's "-15°C" vs. a "100" bpm reading) makes
+// that badge visibly bigger than its counterpart instead of the two
+// matching.
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
                                bool on_right, GBitmap *icon, int16_t icon_size,
-                               const char *text) {
+                               const char *text, int16_t content_width) {
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
@@ -170,7 +190,6 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
 
-  int16_t content_width = icon_size > text_size.w ? icon_size : text_size.w;
   int16_t content_height = icon_size + 2 + text_size.h;
   int16_t content_top = area.center_y - content_height / 2;
 
@@ -178,13 +197,18 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   // edge and the safe edge can sit too close to the true screen edge for a
   // wide value (e.g. "100%+") to fit — clamp the shared center so the whole
   // icon+text+bracket group stays fully on-screen instead of clipping.
+  // BADGE_EDGE_MARGIN keeps the box's outer edge from landing exactly on
+  // bounds.size.w/0: confirmed via a worst-case "-15°C" stress test that
+  // graphics_draw_text silently drops the leading character of a centered
+  // string when its box's far edge lands exactly on the layer's boundary
+  // (off-by-one in Pebble's own text clipping, not a bug in this math) --
+  // any nonzero margin avoids it, this repo just needs one consistently.
   int16_t half_padded_width = content_width / 2 + 10;
-  if (column_center_x - half_padded_width < 0) {
-    column_center_x = half_padded_width;
-  } else if (column_center_x + half_padded_width > bounds.size.w) {
-    column_center_x = bounds.size.w - half_padded_width;
+  if (column_center_x - half_padded_width < BADGE_EDGE_MARGIN) {
+    column_center_x = half_padded_width + BADGE_EDGE_MARGIN;
+  } else if (column_center_x + half_padded_width > bounds.size.w - BADGE_EDGE_MARGIN) {
+    column_center_x = bounds.size.w - BADGE_EDGE_MARGIN - half_padded_width;
   }
-
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
   graphics_draw_bitmap_in_rect(
       ctx, icon,
@@ -198,10 +222,19 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   // land up to 1px off-center relative to the narrower-content badge.
   int16_t badge_half_width = content_width / 2 + BADGE_PADDING;
 
+  // graphics_text_layout_get_content_size() understates the width
+  // actually needed to render longer strings (5+ characters) with this
+  // font -- confirmed by A/B testing plain ASCII "AB15C": in a box sized
+  // to text_size.w + 2, graphics_draw_text silently drops the leading
+  // character ("A"); padded generously wider, all 5 render correctly.
+  // Use generous fixed padding rather than the exact measured width.
+  // (A second, separate bug affects any string containing the degree
+  // glyph specifically -- no amount of padding fixed that one; see
+  // format_weather_text and CLAUDE.md.)
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(
       ctx, text, s_badge_font,
-      GRect(column_center_x - half_padded_width, content_top + icon_size + 2, 2 * half_padded_width, text_size.h + 6),
+      GRect(column_center_x - text_size.w / 2 - 20, content_top + icon_size + 2, text_size.w + 40, text_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 
   GRect badge_box = GRect(
@@ -212,17 +245,41 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   draw_corner_brackets(ctx, badge_box);
 }
 
+static void format_weather_text(char *buf, size_t len) {
+  // No degree sign -- graphics_draw_text silently drops the *leading*
+  // character of any string containing it in a narrow badge box (isolated
+  // via extensive A/B testing: box width/position/alignment/glyph-bounds
+  // fixes all failed to help specifically this glyph, while identical
+  // ASCII-only strings of the same length rendered fine -- see CLAUDE.md).
+  // Same treatment as battery's dropped "%": bare unit letter instead of
+  // chasing the underlying rendering bug further.
+  if (s_weather_temp == NO_TEMP_READING) {
+    snprintf(buf, len, "..");
+  } else if (s_use_fahrenheit) {
+    snprintf(buf, len, "%dF", (int)s_weather_temp);
+  } else {
+    // Celsius is the implicit default (bare number, no suffix at all);
+    // Fahrenheit is the one case worth calling out explicitly.
+    snprintf(buf, len, "%d", (int)s_weather_temp);
+  }
+}
+
+// The wider of a badge's icon and its rendered text -- the raw ingredient
+// for the shared content_width both narrow badges are drawn at (see
+// canvas_update_proc and draw_narrow_badge).
+static int16_t measure_badge_content_width(GRect bounds, int16_t icon_size, const char *text) {
+  GSize text_size = graphics_text_layout_get_content_size(
+      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+  return icon_size > text_size.w ? icon_size : text_size.w;
+}
+
 // Right-side badge: weather icon above temperature.
-static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
+static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area, int16_t content_width) {
   if (!s_weather_visible) return;
 
   static char temp_buf[16];
-  if (s_weather_temp == NO_TEMP_READING) {
-    snprintf(temp_buf, sizeof(temp_buf), "..");
-  } else {
-    snprintf(temp_buf, sizeof(temp_buf), "%d%s%s", (int)s_weather_temp, "\xc2\xb0",
-             s_use_fahrenheit ? "F" : "C");
-  }
+  format_weather_text(temp_buf, sizeof(temp_buf));
 
   if (s_weather_icon_bitmap) {
     gbitmap_destroy(s_weather_icon_bitmap);
@@ -232,7 +289,7 @@ static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area) {
       GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
 
   draw_narrow_badge(ctx, bounds, area, /*on_right=*/true, s_weather_icon_bitmap,
-                     WEATHER_ICON_SIZE, temp_buf);
+                     WEATHER_ICON_SIZE, temp_buf, content_width);
 }
 
 // Resolves a SlotType to its current icon/size/value text. SLOT_NONE yields
@@ -278,7 +335,7 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
 
 // Left slot: whichever complication the user assigned, drawn as a narrow
 // corner-bracket badge (mirrors the fixed weather badge on the right).
-static void draw_left_slot(GContext *ctx, GRect bounds, SafeArea area) {
+static void draw_left_slot(GContext *ctx, GRect bounds, SafeArea area, int16_t content_width) {
   if (s_left_slot == SLOT_NONE) return;
 
   GBitmap *icon;
@@ -286,17 +343,18 @@ static void draw_left_slot(GContext *ctx, GRect bounds, SafeArea area) {
   static char text[SLOT_TEXT_LEN];
   get_slot_content(s_left_slot, &icon, &icon_size, text, sizeof(text));
 
-  draw_narrow_badge(ctx, bounds, area, /*on_right=*/false, icon, icon_size, text);
+  draw_narrow_badge(ctx, bounds, area, /*on_right=*/false, icon, icon_size, text, content_width);
 }
 
 // Bottom slot: whichever complication the user assigned, drawn as a wide
 // icon+value row (icon left, value right, centered as one unit). Uses
-// s_badge_font (18px), not s_small_font (24px) — the "%" glyph's two tiny
-// dot features alias into a visible checkerboard at 24px on-device (seen
-// while verifying the battery badge moved here from the narrow left slot,
-// back when this row still showed a "%" suffix). 18px was picked instead
-// of bumping to 24px for this reason, on top of it being one of the sizes
-// unaffected by the FreeType mono-hinting advance-width bug (see CLAUDE.md).
+// s_badge_font, PixelRound.ttf at pixelHeight 14 — this font's 7-row grid
+// fills its entire 490-unit em (unitsPerEm == 7 * cell size), so
+// pixelHeight equals actual rendered height exactly, unlike the old
+// VisitorTT1-based font. 14 == 2*7, landing each grid cell on an exact
+// 2-physical-pixel square, and is also one of this font's clean sizes
+// with no FreeType mono-hinting advance-width bug (see CLAUDE.md) — no
+// trackingAdjust needed.
 static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
                            GBitmap *icon, int16_t icon_size, const char *text) {
   GSize text_size = graphics_text_layout_get_content_size(
@@ -305,17 +363,33 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
 
   int16_t gap = 6;
   int16_t total_width = icon_size + gap + text_size.w;
-  int16_t row_bottom_margin = 14;
-  int16_t row_top = bounds.size.h - row_bottom_margin - icon_size;
+
+  // Centered in the space between the bottom of the minute row and the
+  // bottom edge, not a fixed margin -- mirrors draw_date's treatment of
+  // the space above the hour row.
+  int16_t minutes_bottom = time_row1_top_for(bounds) + TIME_ROW_HEIGHT + TIME_ROW_GAP + TIME_ROW_HEIGHT;
+  int16_t available_below = bounds.size.h - minutes_bottom;
+  int16_t row_top = minutes_bottom + (available_below - icon_size) / 2;
   int16_t start_x = area.center_x - total_width / 2;
 
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
   graphics_draw_bitmap_in_rect(ctx, icon, GRect(start_x, row_top, icon_size, icon_size));
 
+  // PixelRound.ttf renders text top-anchored (ink starts exactly at the
+  // GRect's top edge, no descent margin -- see the layout comment above
+  // time_row1_top_for), so centering the text vertically against the icon
+  // means explicitly offsetting its top by half the leftover height, not
+  // relying on any implicit centering the old font's ascent/descent used
+  // to give.
+  int16_t text_top = row_top + (icon_size - text_size.h) / 2;
   graphics_context_set_text_color(ctx, GColorWhite);
+  // Generously padded width, not the tight measured value -- see the
+  // graphics_text_layout_get_content_size gotcha in draw_narrow_badge;
+  // the same understated-width behavior can drop this row's leading
+  // character too for a long enough value.
   graphics_draw_text(
       ctx, text, s_badge_font,
-      GRect(start_x + icon_size + gap, row_top - 2, text_size.w + 10, icon_size + 4),
+      GRect(start_x + icon_size + gap, text_top, text_size.w + 40, text_size.h),
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
@@ -339,8 +413,28 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
 
   draw_date(ctx, bounds);
   draw_time(ctx, bounds);
-  draw_weather_badge(ctx, bounds, area);
-  draw_left_slot(ctx, bounds, area);
+
+  // The two narrow badges share one bracket width (see draw_narrow_badge)
+  // rather than each sizing its own from its own text, so measure both
+  // sides' content up front.
+  int16_t badge_content_width = 0;
+  if (s_weather_visible) {
+    static char weather_text[16];
+    format_weather_text(weather_text, sizeof(weather_text));
+    int16_t w = measure_badge_content_width(bounds, WEATHER_ICON_SIZE, weather_text);
+    if (w > badge_content_width) badge_content_width = w;
+  }
+  if (s_left_slot != SLOT_NONE) {
+    GBitmap *icon;
+    int16_t icon_size;
+    static char left_text[SLOT_TEXT_LEN];
+    get_slot_content(s_left_slot, &icon, &icon_size, left_text, sizeof(left_text));
+    int16_t w = measure_badge_content_width(bounds, icon_size, left_text);
+    if (w > badge_content_width) badge_content_width = w;
+  }
+
+  draw_weather_badge(ctx, bounds, area, badge_content_width);
+  draw_left_slot(ctx, bounds, area, badge_content_width);
   draw_bottom_slot(ctx, bounds, area);
 }
 
@@ -476,10 +570,9 @@ static void main_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
 
-  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_112));
-  s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
-  s_small_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
-  s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_18));
+  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_56));
+  s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
+  s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
 
   s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
   s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
@@ -504,7 +597,6 @@ static void main_window_unload(Window *window) {
   gbitmap_destroy(s_heart_icon_bitmap);
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_date_font);
-  fonts_unload_custom_font(s_small_font);
   fonts_unload_custom_font(s_badge_font);
 }
 

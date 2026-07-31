@@ -39,30 +39,15 @@
       "media": [
         {
           "type": "font",
-          "name": "FONT_VISITOR_TT1_112",
-          "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 112,
-          "characterRegex": "[0-9]"
+          "name": "FONT_PIXEL_ROUND_56",
+          "file": "fonts/PixelRound.ttf",
+          "pixelHeight": 56
         },
         {
           "type": "font",
-          "name": "FONT_VISITOR_TT1_32",
-          "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 32,
-          "trackingAdjust": -6
-        },
-        {
-          "type": "font",
-          "name": "FONT_VISITOR_TT1_24",
-          "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 24,
-          "trackingAdjust": -4
-        },
-        {
-          "type": "font",
-          "name": "FONT_VISITOR_TT1_18",
-          "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 18
+          "name": "FONT_PIXEL_ROUND_14",
+          "file": "fonts/PixelRound.ttf",
+          "pixelHeight": 14
         },
         {
           "type": "bitmap",

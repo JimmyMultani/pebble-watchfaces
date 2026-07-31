@@ -55,10 +55,15 @@ compare against a Pillow row/column-scan) if the font, row height, or row
 count changes.
 
 The left/bottom slots and the weather badge use a dedicated smaller font
-(`FONT_VISITOR_TT1_14`, `s_badge_font`) for their values — on `emery`
+(`FONT_VISITOR_TT1_18`, `s_badge_font`) for their values — on `emery`
 (rectangular, narrower than `gabbro`'s inscribed-circle safe area) a
 4-5 character value at 24px is wide enough to visually overlap the time
-digits. See the `CLAUDE.md` gotcha on this if extending any slot's content.
+digits. 18px was chosen (bumped up from the original 14px) as one of the
+few sizes with no FreeType mono-hinting advance-width inflation (see
+"Digits and letters" below) and was stress-tested on `emery` with the
+widest realistic values in every slot at once (`"100"` battery left,
+`"100"` battery bottom, `"-15°C"` weather right) with clean margins. See
+the `CLAUDE.md` gotcha on this if extending any slot's content further.
 
 ## Digits and letters: solid grid
 

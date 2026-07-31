@@ -60,9 +60,9 @@
         },
         {
           "type": "font",
-          "name": "FONT_VISITOR_TT1_14",
+          "name": "FONT_VISITOR_TT1_18",
           "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 14
+          "pixelHeight": 18
         },
         {
           "type": "bitmap",

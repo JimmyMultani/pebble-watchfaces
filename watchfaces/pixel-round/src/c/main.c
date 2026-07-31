@@ -291,10 +291,12 @@ static void draw_left_slot(GContext *ctx, GRect bounds, SafeArea area) {
 
 // Bottom slot: whichever complication the user assigned, drawn as a wide
 // icon+value row (icon left, value right, centered as one unit). Uses
-// s_badge_font (14px), not s_small_font (24px) — the "%" glyph's two tiny
+// s_badge_font (18px), not s_small_font (24px) — the "%" glyph's two tiny
 // dot features alias into a visible checkerboard at 24px on-device (seen
-// while verifying the battery badge moved here from the narrow left slot),
-// confirmed clean at 14px (already used there and in the weather badge).
+// while verifying the battery badge moved here from the narrow left slot,
+// back when this row still showed a "%" suffix). 18px was picked instead
+// of bumping to 24px for this reason, on top of it being one of the sizes
+// unaffected by the FreeType mono-hinting advance-width bug (see CLAUDE.md).
 static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
                            GBitmap *icon, int16_t icon_size, const char *text) {
   GSize text_size = graphics_text_layout_get_content_size(
@@ -477,7 +479,7 @@ static void main_window_load(Window *window) {
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_112));
   s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_32));
   s_small_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_24));
-  s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_14));
+  s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VISITOR_TT1_18));
 
   s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
   s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);

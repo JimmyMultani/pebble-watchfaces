@@ -302,6 +302,38 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   default load, at the actual pixel size) rather than assuming Pillow's
   antialiased preview or the raw `hmtx` values predict on-device spacing —
   they didn't, at exactly the sizes this watchface's date row uses.
+- **Not every pixel size hits the mono-hinting bug above — probing a range
+  with `freetype-py` first found several genuinely clean sizes.** When
+  asked to bump the complications' badge font (14px → something larger),
+  checking candidate sizes 15–22px the same way as the gotcha above found
+  most of them *also* mismatched between mono and default load targets
+  (with inconsistent, sometimes glyph-dependent sign/magnitude — not a
+  clean single `trackingAdjust` fix), but 18px, 20px, and 22px came back
+  with zero mismatches across the full glyph set actually used. Picked
+  18px (a real but modest boost) instead of reaching for a
+  `trackingAdjust` workaround at a broken size — cheaper and exact rather
+  than approximated. **Before adding any new font resource at a new
+  `pixelHeight`, probe it first** (loop candidate sizes through
+  `freetype-py` with both `FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO` and
+  the default target, diff the two) and prefer a clean size if one exists
+  nearby, before reaching for `trackingAdjust`.
+- **Verifying a badge-content growth (bigger font, longer string, etc.)
+  doesn't need `pebble send-app-message`/phone-side settings sync if
+  those aren't landing reliably in the emulator — hardcode the test value
+  at the C source instead, exactly like the diagonal-letter verification
+  above.** Tried `pebble send-app-message --string`/`--int` (with real
+  message-key IDs read from `build/src/message_keys.auto.c`, not guessed)
+  to stress-test the bumped 18px badge font with worst-case values
+  (`leftSlotType`/`bottomSlotType` = battery, `weatherTemp` = -15) — the
+  values never visibly took effect on-screen, seemingly because pkjs
+  re-syncs its own persisted Clay settings to the watch shortly after
+  launch and raced/overwrote the injected message. Switched to directly
+  editing the relevant static default (`s_weather_temp`) and, when even
+  that got overwritten by the same sync race, hardcoding the formatted
+  string directly in `draw_weather_badge` — both reverted before
+  committing, confirmed via `git diff` showing a clean, minimal diff with
+  no leftover test code. Faster and more reliable than debugging why the
+  injected AppMessage wasn't landing.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

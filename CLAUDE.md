@@ -224,6 +224,39 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   derive a half-width/offset magnitude once, then build both sides from
   that single value (`center - half`, `center + half`) — never compute two
   full expressions independently and hope their roundings match.
+- **Patching a grid-based glyph set doesn't stop at the glyphs that changed
+  shape — check glyphs whose *sizing* was implicitly tied to the old
+  design.** After redrawing `pixel-round`'s digits (5x7 grid, 420-unit
+  advance) and then all 26 uppercase letters the same way, the untouched
+  stock `space` glyph (advance 600, sized for the font's original ~500-wide
+  letter design) suddenly read as visibly oversized next to the new
+  420-wide letters — caught by the user looking at the date row (`"JUL
+  30"`) once letters existed to compare it against; wasn't visible with
+  digits alone since dates/times don't contain spaces. Fix: rescale `space`
+  proportionally to the new glyph advance (`hmtx.metrics['space'] =
+  (420, 0)`), same `fontTools` pattern as the redrawn glyphs. General
+  lesson: after a grid/advance-width redesign, grep `hmtx` for any
+  *unpatched* glyph whose width was set relative to the old design
+  (whitespace, punctuation) rather than assuming only the glyphs you
+  intentionally redrew need checking.
+- **Cells that touch only corner-to-corner (a diagonal, "bishop's move"
+  pattern) are not the same failure mode as fully isolated cells, even
+  though both look identical in a static grid-pattern preview.** Redrawing
+  letters with true diagonal strokes (`K`, `M`, `Q`, `V`, `W`, `X`, `Z`) in
+  the same solid-grid style as the digits necessarily produces "on" cells
+  that share only a corner with their diagonal neighbor, not a full edge —
+  structurally similar to the isolated-dot/`%`-glyph checkerboard bug
+  above, so this was worth re-verifying rather than assuming it was fine.
+  Confirmed via a temporary on-device test string at 14px (the smallest
+  size actually used, added to `canvas_update_proc` behind a comment
+  marking it TEMP, then reverted before committing) that corner-touching
+  cells render cleanly with no checkerboard artifacts — unlike the fully-
+  isolated case, they still share a vertex, which is apparently enough for
+  Pebble's rasterizer. Don't assume a Pillow preview alone confirms this
+  (per the earlier dot-matrix gotcha, Pillow understates severity at small
+  sizes) — a quick on-device screenshot is cheap insurance before trusting
+  a diagonal glyph shape at the smallest font size it'll actually render
+  at.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

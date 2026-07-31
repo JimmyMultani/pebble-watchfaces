@@ -60,18 +60,29 @@ The left/bottom slots and the weather badge use a dedicated smaller font
 4-5 character value at 24px is wide enough to visually overlap the time
 digits. See the `CLAUDE.md` gotcha on this if extending any slot's content.
 
-## Digits: solid 5x7 grid
+## Digits and letters: solid grid
 
-`VisitorTT1.ttf`'s ten digit glyphs (`zero`–`nine`) are redrawn as a solid
-5-column-by-7-row grid — each "on" cell is a full square filling its cell
-edge-to-edge, so adjacent "on" cells merge into one connected shape, on a
-taller grid than the font's original 5x5 digit design (letters are
-untouched). The zero includes the classic dot-matrix-style slashed zero
-(a stepped diagonal band through the counter), and 1/2/4/9 in particular
-were hand-corrected against the reference design (see git history on this
-file's `resources/fonts/VisitorTT1.ttf` and the `fontTools` patch approach
-below) since guessing their exact shape from a reference image took
-several rounds to get right.
+`VisitorTT1.ttf`'s ten digit glyphs (`zero`–`nine`) and all 26 uppercase
+letters (`A`–`Z`) are redrawn as a solid grid — 5 columns by 7 rows for
+digits and most letters, 7 columns by 7 rows for `M`/`W` to fit their
+zigzag — each "on" cell a full square filling its cell edge-to-edge, so
+adjacent "on" cells merge into one connected shape. The zero includes the
+classic dot-matrix-style slashed zero (a stepped diagonal band through the
+counter), and every digit/letter shape was hand-matched against a reference
+image (see git history on this file's `resources/fonts/VisitorTT1.ttf` and
+the `fontTools` patch approach below) since guessing exact shapes from an
+image took several rounds to get right. The stock `space` glyph's advance
+width was also rescaled (600 → 420 units) to match the new letters' tighter
+box — left at its original width, a word gap (e.g. the date row's `"JUL
+30"`) read visibly oversized next to the new glyphs.
+
+Some letters (`K`, `M`, `Q`, `V`, `W`, `X`, `Z`) have diagonal strokes built
+from cells that only touch corner-to-corner, not edge-to-edge — visually
+similar to the isolated-dot failure mode below. Confirmed via an on-device
+14px screenshot (the smallest size used) that these render cleanly with no
+checkerboard artifacts: corner-touching cells still share a vertex, unlike
+the fully-gapped dots/`%`-glyph case, which had no touching neighbor at
+all.
 
 An earlier attempt used a true dot-matrix look instead — small separated
 dot/circle shapes with a visible gap, one per grid cell — which looked

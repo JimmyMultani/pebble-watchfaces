@@ -224,6 +224,116 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   derive a half-width/offset magnitude once, then build both sides from
   that single value (`center - half`, `center + half`) — never compute two
   full expressions independently and hope their roundings match.
+- **Patching a grid-based glyph set doesn't stop at the glyphs that changed
+  shape — check glyphs whose *sizing* was implicitly tied to the old
+  design.** After redrawing `pixel-round`'s digits (5x7 grid, 420-unit
+  advance) and then all 26 uppercase letters the same way, the untouched
+  stock `space` glyph (advance 600, sized for the font's original ~500-wide
+  letter design) suddenly read as visibly oversized next to the new
+  420-wide letters — caught by the user looking at the date row (`"JUL
+  30"`) once letters existed to compare it against; wasn't visible with
+  digits alone since dates/times don't contain spaces. Fix: rescale `space`
+  proportionally to the new glyph advance (`hmtx.metrics['space'] =
+  (420, 0)`), same `fontTools` pattern as the redrawn glyphs. General
+  lesson: after a grid/advance-width redesign, grep `hmtx` for any
+  *unpatched* glyph whose width was set relative to the old design
+  (whitespace, punctuation) rather than assuming only the glyphs you
+  intentionally redrew need checking.
+- **Cells that touch only corner-to-corner (a diagonal, "bishop's move"
+  pattern) are not the same failure mode as fully isolated cells, even
+  though both look identical in a static grid-pattern preview.** Redrawing
+  letters with true diagonal strokes (`K`, `M`, `Q`, `V`, `W`, `X`, `Z`) in
+  the same solid-grid style as the digits necessarily produces "on" cells
+  that share only a corner with their diagonal neighbor, not a full edge —
+  structurally similar to the isolated-dot/`%`-glyph checkerboard bug
+  above, so this was worth re-verifying rather than assuming it was fine.
+  Confirmed via a temporary on-device test string at 14px (the smallest
+  size actually used, added to `canvas_update_proc` behind a comment
+  marking it TEMP, then reverted before committing) that corner-touching
+  cells render cleanly with no checkerboard artifacts — unlike the fully-
+  isolated case, they still share a vertex, which is apparently enough for
+  Pebble's rasterizer. Don't assume a Pillow preview alone confirms this
+  (per the earlier dot-matrix gotcha, Pillow understates severity at small
+  sizes) — a quick on-device screenshot is cheap insurance before trusting
+  a diagonal glyph shape at the smallest font size it'll actually render
+  at.
+- **Pebble's font resource pipeline rasterizes with FreeType's monochrome
+  hinting target (`FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO`,
+  `sdk-core/pebble/common/tools/font/fontgen.py`), not the antialiased
+  path a Pillow preview uses — and for a custom `fontTools`-authored font
+  with no real hint program, this target can make FreeType's autohinter
+  snap glyph advances to a size-specific value wildly different from the
+  font's own `hmtx`.** After the digit and alphabet grid redesigns above,
+  the user flagged real, visible extra spacing between letters in the date
+  row (`"JUL 30"`) — measuring on-device screenshots (pixel-column
+  projection via Pillow/numpy, not eyeballing) showed a consistent **+6px**
+  gap beyond what the glyphs' `hmtx` advance should produce, but *only* at
+  `pixelHeight` 32 and 24 (`FONT_VISITOR_TT1_32`/`_24`) — the 14px badge
+  font and 112px time font were unaffected. Root-caused by calling
+  FreeType directly (`freetype-py`, same flags as `fontgen.py`) at each
+  pixel size: at the broken sizes, nearly every patched glyph — regardless
+  of its actual design width (`J`, `M`, `0`, `space`, ...) — snaps to the
+  *same* rounded advance (19px @ 32, 14px @ 24), while a Pillow render or
+  FreeType's default (non-mono) load target reproduces the intended
+  `hmtx`-scaled value exactly. This is FreeType's autohinter reacting to
+  our synthetic square-cell outlines (uniform stem width across every
+  glyph, no typical serif/x-height structure), not a `prep`/`cvt`
+  single-width table in the font — confirmed by stripping `fpgm`/`prep`
+  and every glyph's hint program entirely (`fontTools`, empty
+  `ttProgram.Program()`) and finding the exact same broken values, so
+  there's no font-internal hinting table to patch out. One glyph (`1`,
+  much narrower ink than the rest) hinted in the *opposite* direction
+  (smaller, not larger) in an isolated `freetype-py` probe — worth noting
+  if this regresses, but it did **not** show up as a visible problem
+  on-device (a `"JUL 11"` screenshot — the worst case, two `1`s back to
+  back — rendered with the same clean, uniform gap as everything else, so
+  trust the on-device screenshot over an isolated per-glyph FreeType
+  probe if the two disagree). **Fix:** Pebble's font resource JSON
+  supports a per-resource `"trackingAdjust"` integer field (read by
+  `resource_generator_font.py`, added to every glyph's already-hinted
+  advance) — set `"trackingAdjust": -6` on `FONT_VISITOR_TT1_32` and `-4`
+  on `FONT_VISITOR_TT1_24` in `package.json` (values derived from the
+  measured delta at each size) to cancel the autohint inflation exactly.
+  Confirmed via pixel-column measurement post-fix: gap dropped from 8px to
+  the intended 2px at 32px, matching the 1-grid-cell spacing convention
+  used everywhere else in this font. **If any glyph set in this font gets
+  redrawn again, or a new pixelHeight is added, re-measure with this same
+  method** (`freetype-py`, `FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO` vs.
+  default load, at the actual pixel size) rather than assuming Pillow's
+  antialiased preview or the raw `hmtx` values predict on-device spacing —
+  they didn't, at exactly the sizes this watchface's date row uses.
+- **Not every pixel size hits the mono-hinting bug above — probing a range
+  with `freetype-py` first found several genuinely clean sizes.** When
+  asked to bump the complications' badge font (14px → something larger),
+  checking candidate sizes 15–22px the same way as the gotcha above found
+  most of them *also* mismatched between mono and default load targets
+  (with inconsistent, sometimes glyph-dependent sign/magnitude — not a
+  clean single `trackingAdjust` fix), but 18px, 20px, and 22px came back
+  with zero mismatches across the full glyph set actually used. Picked
+  18px (a real but modest boost) instead of reaching for a
+  `trackingAdjust` workaround at a broken size — cheaper and exact rather
+  than approximated. **Before adding any new font resource at a new
+  `pixelHeight`, probe it first** (loop candidate sizes through
+  `freetype-py` with both `FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO` and
+  the default target, diff the two) and prefer a clean size if one exists
+  nearby, before reaching for `trackingAdjust`.
+- **Verifying a badge-content growth (bigger font, longer string, etc.)
+  doesn't need `pebble send-app-message`/phone-side settings sync if
+  those aren't landing reliably in the emulator — hardcode the test value
+  at the C source instead, exactly like the diagonal-letter verification
+  above.** Tried `pebble send-app-message --string`/`--int` (with real
+  message-key IDs read from `build/src/message_keys.auto.c`, not guessed)
+  to stress-test the bumped 18px badge font with worst-case values
+  (`leftSlotType`/`bottomSlotType` = battery, `weatherTemp` = -15) — the
+  values never visibly took effect on-screen, seemingly because pkjs
+  re-syncs its own persisted Clay settings to the watch shortly after
+  launch and raced/overwrote the injected message. Switched to directly
+  editing the relevant static default (`s_weather_temp`) and, when even
+  that got overwritten by the same sync race, hardcoding the formatted
+  string directly in `draw_weather_badge` — both reverted before
+  committing, confirmed via `git diff` showing a clean, minimal diff with
+  no leftover test code. Faster and more reliable than debugging why the
+  injected AppMessage wasn't landing.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

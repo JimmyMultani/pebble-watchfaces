@@ -48,19 +48,21 @@
           "type": "font",
           "name": "FONT_VISITOR_TT1_32",
           "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 32
+          "pixelHeight": 32,
+          "trackingAdjust": -6
         },
         {
           "type": "font",
           "name": "FONT_VISITOR_TT1_24",
           "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 24
+          "pixelHeight": 24,
+          "trackingAdjust": -4
         },
         {
           "type": "font",
-          "name": "FONT_VISITOR_TT1_14",
+          "name": "FONT_VISITOR_TT1_18",
           "file": "fonts/VisitorTT1.ttf",
-          "pixelHeight": 14
+          "pixelHeight": 18
         },
         {
           "type": "bitmap",

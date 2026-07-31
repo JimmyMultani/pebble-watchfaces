@@ -41,6 +41,43 @@ module.exports = [
     items: [
       {
         type: 'heading',
+        defaultValue: 'Appearance',
+      },
+      {
+        type: 'select',
+        messageKey: 'themeMode',
+        label: 'Theme preset',
+        defaultValue: 'dark',
+        options: [
+          { label: 'Dark', value: 'dark' },
+          { label: 'Light', value: 'light' },
+        ],
+      },
+      {
+        type: 'color',
+        messageKey: 'colorBackground',
+        label: 'Background color',
+        defaultValue: '000000',
+      },
+      {
+        type: 'color',
+        messageKey: 'colorText',
+        label: 'Text color',
+        defaultValue: 'AAAAFF',
+      },
+      {
+        type: 'color',
+        messageKey: 'colorAccent',
+        label: 'Accent color',
+        defaultValue: '00FFFF',
+      },
+    ],
+  },
+  {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
         defaultValue: 'Weather',
       },
       {

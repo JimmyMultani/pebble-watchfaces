@@ -26,11 +26,11 @@ diagnosed.
   Alloy/Moddable `commodetto`/RLE pipeline (a different renderer with
   different expectations around alpha) and carried over its antialiased
   edges unchanged.
-- The waf incremental-build staleness note in [alloy-gotchas.md](alloy-gotchas.md)
-  (skipping recompiling `src/c/*.c` after an edit) also applies to
-  config-level changes on the classic SDK — e.g. adding entries to
-  `messageKeys` or `resources` in `package.json` without a `pebble clean`
-  first can leave `build/include/message_keys.auto.h` stale
+- The waf incremental-build cache can silently skip recompiling
+  `src/c/*.c` after an edit — this also applies to config-level changes on
+  the classic SDK — e.g. adding entries to `messageKeys` or `resources` in
+  `package.json` without a `pebble clean` first can leave
+  `build/include/message_keys.auto.h` stale
   (empty/outdated `MESSAGE_KEY_*` declarations) even though the `.c`
   definitions file regenerates correctly, causing `'MESSAGE_KEY_X'
   undeclared` compile errors that look like a config mistake. Run `pebble

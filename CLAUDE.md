@@ -16,11 +16,11 @@ AppMessage + pkjs, Clay settings) as the reference implementation. See
 `.claude/skills/pebble-watchface/VENDORED.md` for provenance/license notes
 on both.
 
-This sidesteps two Alloy-specific problems documented below: the XS JS heap
-ceiling (classic C apps are real native binaries with normal memory
-management, not a JS bytecode mod with a fixed 512-slot heap), and the
-`PocoGrayBitmapDraw` gabbro crash (issue #6 — a different rendering stack
-entirely; classic C's `fonts_load_custom_font()` doesn't go through Poco).
+This sidesteps two Alloy-specific problems: the XS JS heap ceiling (classic
+C apps are real native binaries with normal memory management, not a JS
+bytecode mod with a fixed 512-slot heap), and the `PocoGrayBitmapDraw`
+gabbro crash (issue #6 — a different rendering stack entirely; classic C's
+`fonts_load_custom_font()` doesn't go through Poco).
 It also means `health_service_*` (steps/heart rate) is directly callable
 from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
 #4's closing comment for why that wall exists).
@@ -51,21 +51,3 @@ Full write-ups (root cause, fix, how each was confirmed) live in
 - `graphics_text_layout_get_content_size` understates the width needed for 5+ character strings in `PixelRound.ttf` — a tightly-sized `GRect` silently drops the leading character; pad generously.
 - `graphics_draw_text` silently drops a string's leading character whenever it contains this font's `°` glyph specifically — removed `°` from the font/weather display entirely rather than chase the Pebble-internal bug further.
 - QEMU's SDL emulator window can freeze on a stale frame across repeated `pebble install`s even though the framebuffer is current — `pebble kill` then reinstall to force a fresh window.
-
-## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
-
-`pixel-round` has migrated off Alloy to the classic C SDK above, so these
-no longer apply day-to-day. Kept in case a future watchface deliberately
-chooses Alloy/Moddable (e.g. for Poco 2D primitives) — full write-ups in
-[docs/alloy-gotchas.md](docs/alloy-gotchas.md), covering: a native-level
-crash in `pebble/message`'s `Message` constructor triggered by identifier-name
-collisions or closure-wrapped settings stores; the Clay settings-config
-pattern ([docs/clay-config.md](docs/clay-config.md)); phone-side (pkjs)
-data fetching being required, not optional, because on-watch
-`fetch()`/`Location` blows the XS JS heap ceiling
-([docs/networking.md](docs/networking.md)); the `commodetto` bitmap-font
-pattern ([docs/bitmap-fonts.md](docs/bitmap-fonts.md)); the fixed
-512-slot embeddedjs heap with no safe way to raise it; and an npm/Yarn
-lockfile-corruption footgun on every `pebble build` (mitigated by
-`.npmrc`'s `save=false`/`package-lock=false` plus a pre-commit hook
-backstop).

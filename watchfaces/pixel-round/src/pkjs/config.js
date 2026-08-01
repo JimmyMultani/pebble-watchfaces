@@ -58,6 +58,21 @@ module.exports = [
     items: [
       {
         type: 'heading',
+        defaultValue: 'Time',
+      },
+      {
+        type: 'toggle',
+        messageKey: 'use24HourTime',
+        label: 'Use 24-hour time',
+        defaultValue: true,
+      },
+    ],
+  },
+  {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
         defaultValue: 'Appearance',
       },
       {

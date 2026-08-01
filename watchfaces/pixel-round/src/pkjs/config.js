@@ -1,3 +1,16 @@
+// Shared by all 4 slot selects below -- values match the SlotType enum in
+// main.c exactly, since Clay's `select` sends its value as a plain string
+// and main.c parses it with atoi() (see @rebble/clay's README on `select`
+// never coercing to a number, unlike `slider`/numeric `input`).
+var SLOT_OPTIONS = [
+  { label: 'None', value: '0' },
+  { label: 'Heart rate', value: '1' },
+  { label: 'Steps', value: '2' },
+  { label: 'Battery', value: '3' },
+  { label: 'Date', value: '4' },
+  { label: 'Weather', value: '5' },
+];
+
 module.exports = [
   {
     type: 'heading',
@@ -12,27 +25,31 @@ module.exports = [
       },
       {
         type: 'select',
-        messageKey: 'leftSlotType',
-        label: 'Left slot',
-        defaultValue: '1',
-        options: [
-          { label: 'None', value: '0' },
-          { label: 'Heart rate', value: '1' },
-          { label: 'Steps', value: '2' },
-          { label: 'Battery', value: '3' },
-        ],
+        messageKey: 'topSlotType',
+        label: 'Top slot',
+        defaultValue: '4',
+        options: SLOT_OPTIONS,
       },
       {
         type: 'select',
         messageKey: 'bottomSlotType',
         label: 'Bottom slot',
         defaultValue: '3',
-        options: [
-          { label: 'None', value: '0' },
-          { label: 'Heart rate', value: '1' },
-          { label: 'Steps', value: '2' },
-          { label: 'Battery', value: '3' },
-        ],
+        options: SLOT_OPTIONS,
+      },
+      {
+        type: 'select',
+        messageKey: 'leftSlotType',
+        label: 'Left slot',
+        defaultValue: '1',
+        options: SLOT_OPTIONS,
+      },
+      {
+        type: 'select',
+        messageKey: 'rightSlotType',
+        label: 'Right slot',
+        defaultValue: '5',
+        options: SLOT_OPTIONS,
       },
     ],
   },
@@ -79,12 +96,6 @@ module.exports = [
       {
         type: 'heading',
         defaultValue: 'Weather',
-      },
-      {
-        type: 'toggle',
-        messageKey: 'showWeather',
-        label: 'Show weather',
-        defaultValue: true,
       },
       {
         type: 'toggle',

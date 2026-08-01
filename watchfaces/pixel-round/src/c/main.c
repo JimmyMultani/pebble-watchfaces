@@ -15,15 +15,27 @@
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 
-// Which complication occupies the left/bottom slots (weather is fixed on
-// the right, date fixed on top — see canvas_update_proc). User-selectable
-// via Clay settings.
+// Which complication occupies each of the 4 slots (top/bottom/left/right),
+// all independently user-selectable via Clay settings — see
+// inbox_received_callback and get_slot_content.
 typedef enum {
   SLOT_NONE = 0,
   SLOT_HEART = 1,
   SLOT_STEPS = 2,
   SLOT_BATTERY = 3,
+  SLOT_DATE = 4,
+  SLOT_WEATHER = 5,
 } SlotType;
+
+// Top/bottom have more horizontal room than vertical -- a 2-column icon+text
+// row (see draw_wide_row). Left/right are the opposite -- a 2-row icon-above-
+// text badge (see draw_narrow_badge). Every SlotType can be drawn in either
+// layout except SLOT_DATE, which has no icon and gets its own text-only
+// rendering in each layout (draw_wide_date_row / draw_narrow_date_badge).
+typedef enum {
+  ROW_POSITION_TOP,
+  ROW_POSITION_BOTTOM,
+} RowPosition;
 
 // Time/date row positions are computed from the layer's actual bounds at
 // draw time, not hardcoded per-platform -- a previous version hardcoded
@@ -50,7 +62,11 @@ static int16_t time_row1_top_for(GRect bounds) {
 static Window *s_main_window;
 static Layer *s_canvas_layer;
 static GFont s_time_font;
-static GFont s_date_font;
+// s_badge_font backs every piece of non-time text on the face -- narrow/wide
+// slot values, and (per SLOT_DATE) the date row/lines -- all at pixelHeight
+// 14. It used to be split into two GFont handles (s_date_font/s_badge_font)
+// loading the exact same font resource; consolidated since Date now renders
+// through the same badge code paths as every other slot.
 static GFont s_badge_font;
 static GBitmap *s_weather_icons_bitmap;
 static GBitmap *s_weather_icon_bitmap;
@@ -59,9 +75,10 @@ static GBitmap *s_battery_icon_bitmap;
 static GBitmap *s_battery_icon_charging_bitmap;
 static GBitmap *s_heart_icon_bitmap;
 
-static bool s_weather_visible = true;
-static SlotType s_left_slot = SLOT_HEART;
+static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
+static SlotType s_left_slot = SLOT_HEART;
+static SlotType s_right_slot = SLOT_WEATHER;
 static bool s_use_fahrenheit = false;
 // Background/text/accent are user-configurable via Clay (see custom-clay.js
 // for the Dark/Light preset picker); accent only ever highlights the hour
@@ -139,19 +156,38 @@ static void retint_icons(GColor color) {
   retint_bitmap_to_color(s_heart_icon_bitmap, color);
 }
 
-static void draw_date(GContext *ctx, GRect bounds) {
+// The bottom edge of the minute row -- the anchor a ROW_POSITION_BOTTOM wide
+// row centers itself below. Shared by draw_wide_row and draw_wide_date_row
+// so both position the same way regardless of which one ends up in the
+// bottom slot.
+static int16_t minutes_bottom_for(GRect bounds) {
+  return time_row1_top_for(bounds) + TIME_ROW_HEIGHT + TIME_ROW_GAP + TIME_ROW_HEIGHT;
+}
+
+// SLOT_DATE has no icon, so it doesn't go through the generic icon+text
+// draw_wide_row path -- it's plain centered text, same look as the
+// pre-migration always-on-top date row. Usable in either the top or bottom
+// wide slot.
+static void draw_wide_date_row(GContext *ctx, GRect bounds, RowPosition position) {
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
 
   static char buf[16];
   snprintf(buf, sizeof(buf), "%s %02d", MONTH_ABBR[t->tm_mon], t->tm_mday);
 
-  // Centered in the space between the top edge and the top of the hour
-  // row, not a fixed offset -- see time_row1_top_for.
-  int16_t date_top = (time_row1_top_for(bounds) - DATE_ROW_HEIGHT) / 2;
+  int16_t row_top;
+  if (position == ROW_POSITION_TOP) {
+    // Centered in the space between the top edge and the top of the hour
+    // row, not a fixed offset -- see time_row1_top_for.
+    row_top = (time_row1_top_for(bounds) - DATE_ROW_HEIGHT) / 2;
+  } else {
+    int16_t minutes_bottom = minutes_bottom_for(bounds);
+    int16_t available_below = bounds.size.h - minutes_bottom;
+    row_top = minutes_bottom + (available_below - DATE_ROW_HEIGHT) / 2;
+  }
   graphics_context_set_text_color(ctx, s_color_text);
-  GRect frame = GRect(0, date_top, bounds.size.w, DATE_ROW_HEIGHT);
-  graphics_draw_text(ctx, buf, s_date_font, frame, GTextOverflowModeFill,
+  GRect frame = GRect(0, row_top, bounds.size.w, DATE_ROW_HEIGHT);
+  graphics_draw_text(ctx, buf, s_badge_font, frame, GTextOverflowModeFill,
                       GTextAlignmentCenter, NULL);
 }
 
@@ -179,18 +215,16 @@ static void draw_time(GContext *ctx, GRect bounds) {
                       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-// Narrow badge: icon above a text value, centered in the gap between the
-// time block's measured edge and the safe circle's edge on the given side,
-// at the screen's true vertical center — where the inscribed circle is at
-// its widest. Shared by the weather (right) and left-slot badges.
-// content_width is measured once across *both* badges by the caller (see
-// canvas_update_proc) and passed in here, rather than each badge sizing
-// itself from its own text -- otherwise a wider value on one side (e.g.
-// weather's "-15°C" vs. a "100" bpm reading) makes that badge visibly
+// Horizontal center shared by every narrow (left/right) badge, regardless of
+// what it's showing: the midpoint between the time block's measured edge and
+// the safe circle's edge on the given side, clamped so the whole badge stays
+// on-screen. content_width is measured once across *both* badges by the
+// caller (see canvas_update_proc) and passed in here, rather than each badge
+// sizing itself from its own text -- otherwise a wider value on one side
+// (e.g. weather's "-15°C" vs. a "100" bpm reading) makes that badge visibly
 // bigger than its counterpart instead of the two matching.
-static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
-                               bool on_right, GBitmap *icon, int16_t icon_size,
-                               const char *text, int16_t content_width) {
+static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on_right,
+                                             int16_t content_width) {
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
@@ -204,13 +238,6 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   int16_t column_offset = (widest_digits.w / 2 + area.safe_radius) / 2;
   int16_t column_center_x = on_right ? area.center_x + column_offset
                                       : area.center_x - column_offset;
-
-  GSize text_size = graphics_text_layout_get_content_size(
-      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
-      GTextOverflowModeFill, GTextAlignmentCenter);
-
-  int16_t content_height = icon_size + 2 + text_size.h;
-  int16_t content_top = area.center_y - content_height / 2;
 
   // On narrower platforms (e.g. emery) the midpoint between the time block's
   // edge and the safe edge can sit too close to the true screen edge for a
@@ -228,6 +255,24 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   } else if (column_center_x + half_padded_width > bounds.size.w - BADGE_EDGE_MARGIN) {
     column_center_x = bounds.size.w - BADGE_EDGE_MARGIN - half_padded_width;
   }
+  return column_center_x;
+}
+
+// Narrow badge: icon above a text value, centered at the screen's true
+// vertical center — where the inscribed circle is at its widest. Shared by
+// every slot type except SLOT_DATE (see draw_narrow_date_badge).
+static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
+                               bool on_right, GBitmap *icon, int16_t icon_size,
+                               const char *text, int16_t content_width) {
+  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right, content_width);
+
+  GSize text_size = graphics_text_layout_get_content_size(
+      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+
+  int16_t content_height = icon_size + 2 + text_size.h;
+  int16_t content_top = area.center_y - content_height / 2;
+
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
   graphics_draw_bitmap_in_rect(
       ctx, icon,
@@ -246,6 +291,43 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   graphics_draw_text(
       ctx, text, s_badge_font,
       GRect(column_center_x - text_size.w / 2 - 20, content_top + icon_size + 2, text_size.w + 40, text_size.h + 6),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
+// SLOT_DATE's narrow-badge rendering: no icon, so instead of icon-above-text
+// it's two centered text lines -- month abbreviation above day number (per
+// draw_wide_date_row's single-line "JUL 30", split across two rows here
+// since a narrow badge doesn't have the horizontal room for one line).
+static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
+                                    bool on_right, int16_t content_width) {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+
+  static char month_buf[8];
+  static char day_buf[8];
+  snprintf(month_buf, sizeof(month_buf), "%s", MONTH_ABBR[t->tm_mon]);
+  snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
+
+  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right, content_width);
+
+  GSize month_size = graphics_text_layout_get_content_size(
+      month_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+  GSize day_size = graphics_text_layout_get_content_size(
+      day_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter);
+
+  int16_t content_height = month_size.h + 2 + day_size.h;
+  int16_t content_top = area.center_y - content_height / 2;
+
+  graphics_context_set_text_color(ctx, s_color_text);
+  graphics_draw_text(
+      ctx, month_buf, s_badge_font,
+      GRect(column_center_x - month_size.w / 2 - 20, content_top, month_size.w + 40, month_size.h + 6),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  graphics_draw_text(
+      ctx, day_buf, s_badge_font,
+      GRect(column_center_x - day_size.w / 2 - 20, content_top + month_size.h + 2, day_size.w + 40, day_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
@@ -278,26 +360,26 @@ static int16_t measure_badge_content_width(GRect bounds, int16_t icon_size, cons
   return icon_size > text_size.w ? icon_size : text_size.w;
 }
 
-// Right-side badge: weather icon above temperature.
-static void draw_weather_badge(GContext *ctx, GRect bounds, SafeArea area, int16_t content_width) {
-  if (!s_weather_visible) return;
-
-  static char temp_buf[16];
-  format_weather_text(temp_buf, sizeof(temp_buf));
-
-  if (s_weather_icon_bitmap) {
-    gbitmap_destroy(s_weather_icon_bitmap);
-  }
-  s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
-      s_weather_icons_bitmap,
-      GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
-
-  draw_narrow_badge(ctx, bounds, area, /*on_right=*/true, s_weather_icon_bitmap,
-                     WEATHER_ICON_SIZE, temp_buf, content_width);
+// SLOT_DATE's narrow-badge content width: the wider of its two stacked
+// lines (month abbreviation, day number) -- there's no icon to compare
+// against, unlike every other slot type (see measure_badge_content_width).
+static int16_t measure_date_badge_content_width(GRect bounds) {
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  char month_buf[8];
+  char day_buf[8];
+  snprintf(month_buf, sizeof(month_buf), "%s", MONTH_ABBR[t->tm_mon]);
+  snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
+  int16_t month_w = measure_badge_content_width(bounds, 0, month_buf);
+  int16_t day_w = measure_badge_content_width(bounds, 0, day_buf);
+  return month_w > day_w ? month_w : day_w;
 }
 
-// Resolves a SlotType to its current icon/size/value text. SLOT_NONE yields
-// a NULL icon; callers must check for that before drawing.
+// Resolves a SlotType to its current icon/size/value text. Only handles the
+// slot types that render as icon+text (Heart/Steps/Battery/Weather) --
+// SLOT_NONE and SLOT_DATE are handled by their callers before reaching here
+// (see draw_narrow_slot/draw_wide_slot/measure_narrow_slot_content_width),
+// so they fall through to the same NULL-icon default as any unhandled value.
 static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_size_out,
                               char *text_out, size_t text_len) {
   switch (type) {
@@ -315,6 +397,17 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
       *icon_size_out = STEPS_ICON_SIZE;
       if (s_steps_count == NO_STEPS_READING) {
         snprintf(text_out, text_len, "--");
+      } else if (s_steps_count >= 1000) {
+        // Rounded to the nearest whole K, not floored/truncated -- e.g.
+        // 10,400 -> "10K", 10,600 -> "11K". Clamped to 999K so the string
+        // never exceeds 4 characters ("999K") -- a real >=999,500 daily
+        // step count isn't physically reachable, but an unclamped 5-char
+        // "1000K"+ was confirmed (on emery) to collide with the time
+        // digits in a narrow badge, the same overlap failure mode as the
+        // pre-existing battery/weather narrow-badge gotchas (see CLAUDE.md).
+        int32_t thousands = (s_steps_count + 500) / 1000;
+        if (thousands > 999) thousands = 999;
+        snprintf(text_out, text_len, "%dK", (int)thousands);
       } else {
         snprintf(text_out, text_len, "%d", (int)s_steps_count);
       }
@@ -328,7 +421,23 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
       // already makes the value's meaning clear without the symbol.
       snprintf(text_out, text_len, "%d", s_battery_percent);
       break;
+    case SLOT_WEATHER:
+      format_weather_text(text_out, text_len);
+      // Recreated each call rather than cached -- the icon index can
+      // change between calls (a fresh AppMessage) and this is a cheap
+      // sub-bitmap view into s_weather_icons_bitmap's existing pixel data,
+      // not a copy.
+      if (s_weather_icon_bitmap) {
+        gbitmap_destroy(s_weather_icon_bitmap);
+      }
+      s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
+          s_weather_icons_bitmap,
+          GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
+      *icon_out = s_weather_icon_bitmap;
+      *icon_size_out = WEATHER_ICON_SIZE;
+      break;
     case SLOT_NONE:
+    case SLOT_DATE:
     default:
       *icon_out = NULL;
       *icon_size_out = 0;
@@ -337,29 +446,51 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
   }
 }
 
-// Left slot: whichever complication the user assigned, drawn as a narrow
-// corner-bracket badge (mirrors the fixed weather badge on the right).
-static void draw_left_slot(GContext *ctx, GRect bounds, SafeArea area, int16_t content_width) {
-  if (s_left_slot == SLOT_NONE) return;
+// Content width for whichever complication ends up in a narrow (left/right)
+// slot, for the shared-width sizing in canvas_update_proc -- SLOT_NONE
+// contributes nothing, SLOT_DATE has no icon (see
+// measure_date_badge_content_width), everything else is the normal
+// icon-vs-text measurement.
+static int16_t measure_narrow_slot_content_width(GRect bounds, SlotType type) {
+  if (type == SLOT_NONE) return 0;
+  if (type == SLOT_DATE) return measure_date_badge_content_width(bounds);
+
+  GBitmap *icon;
+  int16_t icon_size;
+  char text[SLOT_TEXT_LEN];
+  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
+  return measure_badge_content_width(bounds, icon_size, text);
+}
+
+// Left/right slot: whichever complication the user assigned, drawn as a
+// narrow icon-above-text badge -- or, for SLOT_DATE, two stacked text lines
+// (see draw_narrow_date_badge). content_width is the shared width computed
+// once for both narrow slots by canvas_update_proc, keeping left and right
+// visually matched regardless of which two complications they hold.
+static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
+                              SlotType type, bool on_right, int16_t content_width) {
+  if (type == SLOT_NONE) return;
+  if (type == SLOT_DATE) {
+    draw_narrow_date_badge(ctx, bounds, area, on_right, content_width);
+    return;
+  }
 
   GBitmap *icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
-  get_slot_content(s_left_slot, &icon, &icon_size, text, sizeof(text));
-
-  draw_narrow_badge(ctx, bounds, area, /*on_right=*/false, icon, icon_size, text, content_width);
+  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
+  draw_narrow_badge(ctx, bounds, area, on_right, icon, icon_size, text, content_width);
 }
 
-// Bottom slot: whichever complication the user assigned, drawn as a wide
-// icon+value row (icon left, value right, centered as one unit). Uses
-// s_badge_font, PixelRound.ttf at pixelHeight 14 — this font's 7-row grid
-// fills its entire 490-unit em (unitsPerEm == 7 * cell size), so
-// pixelHeight equals actual rendered height exactly, unlike the old
-// VisitorTT1-based font. 14 == 2*7, landing each grid cell on an exact
-// 2-physical-pixel square, and is also one of this font's clean sizes
+// Wide (icon left, value right, centered as one unit) row shared by the top
+// and bottom slots. Uses s_badge_font, PixelRound.ttf at pixelHeight 14 —
+// this font's 7-row grid fills its entire 490-unit em (unitsPerEm == 7 *
+// cell size), so pixelHeight equals actual rendered height exactly, unlike
+// the old VisitorTT1-based font. 14 == 2*7, landing each grid cell on an
+// exact 2-physical-pixel square, and is also one of this font's clean sizes
 // with no FreeType mono-hinting advance-width bug (see CLAUDE.md) — no
 // trackingAdjust needed.
-static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
+static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPosition position,
                            GBitmap *icon, int16_t icon_size, const char *text) {
   GSize text_size = graphics_text_layout_get_content_size(
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -368,12 +499,18 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
   int16_t gap = 6;
   int16_t total_width = icon_size + gap + text_size.w;
 
-  // Centered in the space between the bottom of the minute row and the
-  // bottom edge, not a fixed margin -- mirrors draw_date's treatment of
-  // the space above the hour row.
-  int16_t minutes_bottom = time_row1_top_for(bounds) + TIME_ROW_HEIGHT + TIME_ROW_GAP + TIME_ROW_HEIGHT;
-  int16_t available_below = bounds.size.h - minutes_bottom;
-  int16_t row_top = minutes_bottom + (available_below - icon_size) / 2;
+  // Centered in the available space above the hour row (top) or below the
+  // minute row (bottom) -- not a fixed margin, mirrors draw_wide_date_row's
+  // treatment of the same two gaps.
+  int16_t row_top;
+  if (position == ROW_POSITION_BOTTOM) {
+    int16_t minutes_bottom = minutes_bottom_for(bounds);
+    int16_t available_below = bounds.size.h - minutes_bottom;
+    row_top = minutes_bottom + (available_below - icon_size) / 2;
+  } else {
+    int16_t available_above = time_row1_top_for(bounds);
+    row_top = (available_above - icon_size) / 2;
+  }
   int16_t start_x = area.center_x - total_width / 2;
 
   graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -397,15 +534,22 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area,
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 
-static void draw_bottom_slot(GContext *ctx, GRect bounds, SafeArea area) {
-  if (s_bottom_slot == SLOT_NONE) return;
+// Top/bottom slot: whichever complication the user assigned, drawn as a
+// wide icon+value row -- or, for SLOT_DATE, the plain centered date text
+// (see draw_wide_date_row).
+static void draw_wide_slot(GContext *ctx, GRect bounds, SafeArea area,
+                            RowPosition position, SlotType type) {
+  if (type == SLOT_NONE) return;
+  if (type == SLOT_DATE) {
+    draw_wide_date_row(ctx, bounds, position);
+    return;
+  }
 
   GBitmap *icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
-  get_slot_content(s_bottom_slot, &icon, &icon_size, text, sizeof(text));
-
-  draw_wide_row(ctx, bounds, area, icon, icon_size, text);
+  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
+  draw_wide_row(ctx, bounds, area, position, icon, icon_size, text);
 }
 
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
@@ -415,31 +559,21 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, s_color_background);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
-  draw_date(ctx, bounds);
+  draw_wide_slot(ctx, bounds, area, ROW_POSITION_TOP, s_top_slot);
   draw_time(ctx, bounds);
+  draw_wide_slot(ctx, bounds, area, ROW_POSITION_BOTTOM, s_bottom_slot);
 
   // The two narrow badges share one bracket width (see draw_narrow_badge)
   // rather than each sizing its own from its own text, so measure both
-  // sides' content up front.
+  // sides' content up front regardless of which complications they hold.
   int16_t badge_content_width = 0;
-  if (s_weather_visible) {
-    static char weather_text[16];
-    format_weather_text(weather_text, sizeof(weather_text));
-    int16_t w = measure_badge_content_width(bounds, WEATHER_ICON_SIZE, weather_text);
-    if (w > badge_content_width) badge_content_width = w;
-  }
-  if (s_left_slot != SLOT_NONE) {
-    GBitmap *icon;
-    int16_t icon_size;
-    static char left_text[SLOT_TEXT_LEN];
-    get_slot_content(s_left_slot, &icon, &icon_size, left_text, sizeof(left_text));
-    int16_t w = measure_badge_content_width(bounds, icon_size, left_text);
-    if (w > badge_content_width) badge_content_width = w;
-  }
+  int16_t left_w = measure_narrow_slot_content_width(bounds, s_left_slot);
+  if (left_w > badge_content_width) badge_content_width = left_w;
+  int16_t right_w = measure_narrow_slot_content_width(bounds, s_right_slot);
+  if (right_w > badge_content_width) badge_content_width = right_w;
 
-  draw_weather_badge(ctx, bounds, area, badge_content_width);
-  draw_left_slot(ctx, bounds, area, badge_content_width);
-  draw_bottom_slot(ctx, bounds, area);
+  draw_narrow_slot(ctx, bounds, area, s_left_slot, /*on_right=*/false, badge_content_width);
+  draw_narrow_slot(ctx, bounds, area, s_right_slot, /*on_right=*/true, badge_content_width);
 }
 
 // ============================================================================
@@ -454,22 +588,27 @@ static void request_weather_update() {
 }
 
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
-  Tuple *weather_visible_tuple = dict_find(iterator, MESSAGE_KEY_showWeather);
-  if (weather_visible_tuple) {
-    s_weather_visible = weather_visible_tuple->value->int32 != 0;
-  }
-
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
   // README. Parse via atoi rather than reading ->value->int32.
-  Tuple *left_slot_tuple = dict_find(iterator, MESSAGE_KEY_leftSlotType);
-  if (left_slot_tuple) {
-    s_left_slot = (SlotType)atoi(left_slot_tuple->value->cstring);
+  Tuple *top_slot_tuple = dict_find(iterator, MESSAGE_KEY_topSlotType);
+  if (top_slot_tuple) {
+    s_top_slot = (SlotType)atoi(top_slot_tuple->value->cstring);
   }
 
   Tuple *bottom_slot_tuple = dict_find(iterator, MESSAGE_KEY_bottomSlotType);
   if (bottom_slot_tuple) {
     s_bottom_slot = (SlotType)atoi(bottom_slot_tuple->value->cstring);
+  }
+
+  Tuple *left_slot_tuple = dict_find(iterator, MESSAGE_KEY_leftSlotType);
+  if (left_slot_tuple) {
+    s_left_slot = (SlotType)atoi(left_slot_tuple->value->cstring);
+  }
+
+  Tuple *right_slot_tuple = dict_find(iterator, MESSAGE_KEY_rightSlotType);
+  if (right_slot_tuple) {
+    s_right_slot = (SlotType)atoi(right_slot_tuple->value->cstring);
   }
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
@@ -598,7 +737,6 @@ static void main_window_load(Window *window) {
   GRect bounds = layer_get_bounds(window_layer);
 
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_56));
-  s_date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
   s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
 
   s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
@@ -624,7 +762,6 @@ static void main_window_unload(Window *window) {
   gbitmap_destroy(s_battery_icon_charging_bitmap);
   gbitmap_destroy(s_heart_icon_bitmap);
   fonts_unload_custom_font(s_time_font);
-  fonts_unload_custom_font(s_date_font);
   fonts_unload_custom_font(s_badge_font);
 }
 

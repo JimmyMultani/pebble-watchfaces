@@ -80,6 +80,9 @@ static SlotType s_bottom_slot = SLOT_BATTERY;
 static SlotType s_left_slot = SLOT_HEART;
 static SlotType s_right_slot = SLOT_WEATHER;
 static bool s_use_fahrenheit = false;
+// true = 24-hour ("military") time, the shipped default; false = 12-hour
+// (no AM/PM indicator).
+static bool s_use_24h_time = true;
 // Background/text/accent are user-configurable via Clay (see custom-clay.js
 // for the Dark/Light preset picker); accent only ever highlights the hour
 // row (see draw_time), everything else -- date, minutes, badge icons/text,
@@ -197,7 +200,7 @@ static void draw_time(GContext *ctx, GRect bounds) {
 
   static char hours[4];
   static char minutes[4];
-  strftime(hours, sizeof(hours), "%H", t);
+  strftime(hours, sizeof(hours), s_use_24h_time ? "%H" : "%I", t);
   strftime(minutes, sizeof(minutes), "%M", t);
 
   int16_t time_row1_top = time_row1_top_for(bounds);
@@ -614,6 +617,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
   if (use_fahrenheit_tuple) {
     s_use_fahrenheit = use_fahrenheit_tuple->value->int32 != 0;
+  }
+
+  Tuple *use_24h_tuple = dict_find(iterator, MESSAGE_KEY_use24HourTime);
+  if (use_24h_tuple) {
+    s_use_24h_time = use_24h_tuple->value->int32 != 0;
   }
 
   Tuple *temp_tuple = dict_find(iterator, MESSAGE_KEY_weatherTemp);

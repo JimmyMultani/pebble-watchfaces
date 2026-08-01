@@ -27,27 +27,36 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
 
 ### Classic SDK gotchas found migrating pixel-round
 
-Full write-ups (root cause, fix, how each was confirmed) live in
-[docs/classic-sdk-gotchas.md](docs/classic-sdk-gotchas.md). Summary:
+Full write-ups (root cause, fix, how each was confirmed) are split by
+topic under `docs/gotchas/`. Summary below, grouped the same way.
 
-- Custom fonts have a max glyph size — restrict large `pixelHeight` fonts to the characters actually used via `"characterRegex"`.
-- Bitmap resources need hard binary alpha (threshold to fully opaque/transparent) — antialiased PNGs come back corrupted after Pebble's PNG→pbl-png conversion.
-- `package.json` `pebble` block changes (e.g. `messageKeys`) need `pebble clean` first, or generated headers go stale.
-- Emulator health-data injection (`emu-steps`, `emu-heart-rate`) doesn't propagate to `health_service_*` reads on this pinned SDK — verify what compiles/branches correctly, note live values as unverified pending real hardware.
-- `emu-battery --percent` works; `--charging` doesn't propagate, and the subscribe event never fires — poll `battery_state_service_peek()` on a timer instead.
-- Narrow corner-bracket badges can overlap the time digits on `emery` (tighter safe-area than `gabbro`) — use a dedicated smaller badge font, and encode extra states as a second icon rather than growing the text.
+**Font/glyph design** — [docs/gotchas/glyph-design.md](docs/gotchas/glyph-design.md)
 - Glyphs with small isolated "on" regions (dot-matrix look, the stock `%` glyph) rasterize as a checkerboard on-device at any size — use solid, edge-to-edge connected cells instead.
 - Grid-glyph redesigns need square cells, explicit `hmtx` advance widths, and evenly-split left/right side bearing, or spacing/centering silently breaks.
-- Digit/glyph shape redesigns are hard to get right from memory of a reference — publish a live Artifact grid editor and let the user paste exact patterns back.
-- `@rebble/clay`'s `select` always sends a string, never a number — read via `tuple->value->cstring` + `atoi()`, not `->value->int32`.
-- Symmetric left/right layout math: derive one offset magnitude and apply `center ± offset` — computing each side independently can desync by 1px on integer division.
-- After a grid/advance-width glyph redesign, also check untouched glyphs (e.g. `space`) whose width was sized relative to the old design.
 - Diagonal, corner-touching glyph cells (`K`, `M`, `X`, ...) are safe on-device (unlike fully isolated cells) — but confirm with a quick on-device screenshot, not just a Pillow preview.
+- Digit/glyph shape redesigns are hard to get right from memory of a reference — publish a live Artifact grid editor and let the user paste exact patterns back.
+- After a grid/advance-width glyph redesign, also check untouched glyphs (e.g. `space`) whose width was sized relative to the old design.
+
+**Font resource pipeline** — [docs/gotchas/font-resource-pipeline.md](docs/gotchas/font-resource-pipeline.md)
+- Custom fonts have a max glyph size — restrict large `pixelHeight` fonts to the characters actually used via `"characterRegex"`.
+- A from-scratch font's `unitsPerEm` choice has non-obvious consequences: making it a multiple of the glyph grid's row count avoids fractional-cell rendering gaps, and `ascent = pixelHeight`/`descent = 0` means no implicit vertical centering — every Y position must be computed as top-of-ink placement.
 - Pebble's font pipeline uses FreeType's mono-hinting target, which can inflate a custom font's glyph advances at specific `pixelHeight`s — measure with `freetype-py` and correct via `"trackingAdjust"` in `package.json`.
 - Not every pixel size hits the mono-hinting bug — probe candidate sizes with `freetype-py` before adding a new `pixelHeight`, and prefer a clean size over a `trackingAdjust` workaround.
-- To stress-test badge content growth, hardcode the test value at the C source rather than relying on `pebble send-app-message`/Clay sync, which can race with pkjs's own settings sync in the emulator.
-- A from-scratch font's `unitsPerEm` choice has non-obvious consequences: making it a multiple of 7 (`pixelHeight % 7 == 0`) avoids fractional-cell rendering gaps, and `ascent = pixelHeight`/`descent = 0` means no implicit vertical centering — every Y position must be computed as top-of-ink placement.
-- gabbro's real display is 260×260, not 180×180 — check actual SDK platform dimensions before hand-deriving layout constants from a screen size.
 - `graphics_text_layout_get_content_size` understates the width needed for 5+ character strings in `PixelRound.ttf` — a tightly-sized `GRect` silently drops the leading character; pad generously.
 - `graphics_draw_text` silently drops a string's leading character whenever it contains this font's `°` glyph specifically — removed `°` from the font/weather display entirely rather than chase the Pebble-internal bug further.
+
+**Layout math** — [docs/gotchas/layout-math.md](docs/gotchas/layout-math.md)
+- Narrow corner-bracket badges can overlap the time digits on `emery` (tighter safe-area than `gabbro`) — use a dedicated smaller badge font, and encode extra states as a second icon rather than growing the text.
+- Symmetric left/right layout math: derive one offset magnitude and apply `center ± offset` — computing each side independently can desync by 1px on integer division.
+- gabbro's real display is 260×260, not 180×180 — check actual SDK platform dimensions before hand-deriving layout constants from a screen size.
+
+**Emulator quirks** — [docs/gotchas/emulator-quirks.md](docs/gotchas/emulator-quirks.md)
+- Emulator health-data injection (`emu-steps`, `emu-heart-rate`) doesn't propagate to `health_service_*` reads on this pinned SDK — verify what compiles/branches correctly, note live values as unverified pending real hardware.
+- `emu-battery --percent` works; `--charging` doesn't propagate, and the subscribe event never fires — poll `battery_state_service_peek()` on a timer instead.
 - QEMU's SDL emulator window can freeze on a stale frame across repeated `pebble install`s even though the framebuffer is current — `pebble kill` then reinstall to force a fresh window.
+- To stress-test badge content growth, hardcode the test value at the C source rather than relying on `pebble send-app-message`/Clay sync, which can race with pkjs's own settings sync in the emulator.
+
+**Build & resources** — [docs/gotchas/build-and-resources.md](docs/gotchas/build-and-resources.md)
+- Bitmap resources need hard binary alpha (threshold to fully opaque/transparent) — antialiased PNGs come back corrupted after Pebble's PNG→pbl-png conversion.
+- `package.json` `pebble` block changes (e.g. `messageKeys`) need `pebble clean` first, or generated headers go stale.
+- `@rebble/clay`'s `select` always sends a string, never a number — read via `tuple->value->cstring` + `atoi()`, not `->value->int32`.

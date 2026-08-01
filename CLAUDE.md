@@ -446,6 +446,22 @@ from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
   with this font/pipeline, expect to hit this again; a manually-drawn
   circle (`graphics_draw_circle`) instead of a font glyph is the untried
   next option.
+- **The QEMU emulator's own SDL display window can freeze on a stale frame
+  across repeated `pebble install`s, even though the emulator process and
+  its actual framebuffer are current.** Noticed while showing a user a
+  live theme-color change on `pixel-round` (issue #28): `pebble install
+  --emulator emery` followed by `pebble screenshot` correctly reflected
+  the new build every time, but the long-running SDL window the user had
+  open kept showing an old frame — confirmed via `ps aux | grep qemu` that
+  it was the *same* `qemu-pebble` process the whole time (one process per
+  platform, reused across installs), not a second stray instance the
+  screenshot was hitting instead. Clicking/dragging the window didn't
+  force a repaint. Fix: `pebble kill` (kills all running emulator
+  processes) followed by a fresh `pebble install --emulator <platform>` —
+  this spawns a brand-new SDL window that renders correctly from the
+  start. If a user reports "I don't see the change" after an install but
+  a fresh `pebble screenshot` looks right, suspect this before suspecting
+  the build.
 
 ## Pebble Alloy / Moddable SDK gotchas (historical — only applies if a future watchface uses Alloy)
 

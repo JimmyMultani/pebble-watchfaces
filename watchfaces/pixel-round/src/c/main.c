@@ -17,6 +17,16 @@
 #define TIME_ROW_GAP 8
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
+// Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
+// Battery/Weather -- see get_slot_content), shared across both orientations
+// a complication can land in depending on slot assignment: narrow
+// (left/right, icon stacked above text -- draw_narrow_badge) and wide
+// (top/bottom, icon beside text -- draw_wide_row). Two separate values, not
+// one, because the two layouts read differently at the same gap -- narrow's
+// badges are already tight on vertical room, so its gap is smaller than
+// wide's.
+#define NARROW_BADGE_ICON_GAP 4
+#define WIDE_ROW_ICON_GAP 6
 
 // Which complication occupies each of the 4 slots (top/bottom/left/right),
 // all independently user-selectable via Clay settings — see
@@ -323,7 +333,7 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
 
-  int16_t content_height = icon_size + 2 + text_size.h;
+  int16_t content_height = icon_size + NARROW_BADGE_ICON_GAP + text_size.h;
   int16_t content_top = area.center_y - content_height / 2;
 
   draw_icon_in_rect(
@@ -342,7 +352,7 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   graphics_context_set_text_color(ctx, s_color_text);
   graphics_draw_text(
       ctx, text, s_badge_font,
-      GRect(column_center_x - text_size.w / 2 - 20, content_top + icon_size + 2, text_size.w + 40, text_size.h + 6),
+      GRect(column_center_x - text_size.w / 2 - 20, content_top + icon_size + NARROW_BADGE_ICON_GAP, text_size.w + 40, text_size.h + 6),
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
@@ -538,8 +548,7 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPositio
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentLeft);
 
-  int16_t gap = 6;
-  int16_t total_width = icon_size + gap + text_size.w;
+  int16_t total_width = icon_size + WIDE_ROW_ICON_GAP + text_size.w;
 
   // Centered in the available space above the hour row (top) or below the
   // minute row (bottom) -- not a fixed margin, mirrors draw_wide_date_row's
@@ -571,7 +580,7 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPositio
   // character too for a long enough value.
   graphics_draw_text(
       ctx, text, s_badge_font,
-      GRect(start_x + icon_size + gap, text_top, text_size.w + 40, text_size.h),
+      GRect(start_x + icon_size + WIDE_ROW_ICON_GAP, text_top, text_size.w + 40, text_size.h),
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
 }
 

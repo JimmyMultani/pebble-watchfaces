@@ -1,6 +1,9 @@
 #include <pebble.h>
 
-#define WEATHER_ICON_SIZE 24
+// 25, not 24 like the other icon slots -- native size of the
+// pebble-dev/iconography weather SVGs (see resources/images/THIRD_PARTY_NOTICES.md),
+// drawn as GDrawCommandImage at their own bounding box rather than scaled.
+#define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 24
 #define BATTERY_ICON_SIZE 24
@@ -68,8 +71,11 @@ static GFont s_time_font;
 // loading the exact same font resource; consolidated since Date now renders
 // through the same badge code paths as every other slot.
 static GFont s_badge_font;
-static GBitmap *s_weather_icons_bitmap;
-static GBitmap *s_weather_icon_bitmap;
+// Weather icons are vector (GDrawCommandImage, loaded from .pdc resources)
+// rather than GBitmap like the other three -- see retint_icons and
+// get_slot_content. Indexed by the same 0-7 code weather.js sends over
+// AppMessage (s_weather_icon_index).
+static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GBitmap *s_steps_icon_bitmap;
 static GBitmap *s_battery_icon_bitmap;
 static GBitmap *s_battery_icon_charging_bitmap;
@@ -128,6 +134,32 @@ static SafeArea safe_area_for(GRect bounds) {
 // Drawing helpers
 // ============================================================================
 
+// A slot's icon is either a GBitmap (steps/battery/heart) or a
+// GDrawCommandImage (weather -- see s_weather_icon_images). Exactly one of
+// the two pointers is non-NULL; draw_icon_in_rect dispatches on that rather
+// than carrying a separate enum tag.
+typedef struct {
+  GBitmap *bitmap;
+  GDrawCommandImage *pdc;
+} Icon;
+
+static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
+  if (icon.bitmap) {
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, icon.bitmap, frame);
+  } else if (icon.pdc) {
+    // Drawn at the icon's native bounding box (WEATHER_ICON_SIZE, matching
+    // the source SVGs' 25x25 viewBox) rather than scaled via
+    // gdraw_command_image_set_bounds_size -- frame is always sized to
+    // WEATHER_ICON_SIZE by callers, so offset alone is enough.
+    //
+    // On (the default) -- gives the precise-path stroke/fill commands
+    // svg2pdc.py emits smooth edges instead of hard aliased ones.
+    graphics_context_set_antialiased(ctx, true);
+    gdraw_command_image_draw(ctx, icon.pdc, frame.origin);
+  }
+}
+
 // The icon bitmaps (weather/steps/battery/heart) are declared with
 // memoryFormat "8Bit" in package.json and are hard-alpha-thresholded PNGs
 // (fully opaque or fully transparent, no soft edges -- see CLAUDE.md), so
@@ -151,8 +183,26 @@ static void retint_bitmap_to_color(GBitmap *bitmap, GColor color) {
   }
 }
 
+// Weather icons are "stroke-to-fill" outlines -- svg2pdc.py bakes each
+// stroke segment/joint into its own filled quad/circle rather than a
+// runtime PDC stroke (precise-path commands with both fill and stroke set
+// -- see that script's module docstring), so both colors need retinting.
+static bool retint_pdc_command(GDrawCommand *command, uint32_t index, void *context) {
+  GColor color = *(GColor *)context;
+  gdraw_command_set_fill_color(command, color);
+  gdraw_command_set_stroke_color(command, color);
+  return true;
+}
+
+static void retint_pdc_to_color(GDrawCommandImage *image, GColor color) {
+  if (!image) return;
+  gdraw_command_list_iterate(gdraw_command_image_get_command_list(image), retint_pdc_command, &color);
+}
+
 static void retint_icons(GColor color) {
-  retint_bitmap_to_color(s_weather_icons_bitmap, color);
+  for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
+    retint_pdc_to_color(s_weather_icon_images[i], color);
+  }
   retint_bitmap_to_color(s_steps_icon_bitmap, color);
   retint_bitmap_to_color(s_battery_icon_bitmap, color);
   retint_bitmap_to_color(s_battery_icon_charging_bitmap, color);
@@ -265,7 +315,7 @@ static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on
 // vertical center — where the inscribed circle is at its widest. Shared by
 // every slot type except SLOT_DATE (see draw_narrow_date_badge).
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
-                               bool on_right, GBitmap *icon, int16_t icon_size,
+                               bool on_right, Icon icon, int16_t icon_size,
                                const char *text, int16_t content_width) {
   int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right, content_width);
 
@@ -276,8 +326,7 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
   int16_t content_height = icon_size + 2 + text_size.h;
   int16_t content_top = area.center_y - content_height / 2;
 
-  graphics_context_set_compositing_mode(ctx, GCompOpSet);
-  graphics_draw_bitmap_in_rect(
+  draw_icon_in_rect(
       ctx, icon,
       GRect(column_center_x - icon_size / 2, content_top, icon_size, icon_size));
 
@@ -383,11 +432,12 @@ static int16_t measure_date_badge_content_width(GRect bounds) {
 // SLOT_NONE and SLOT_DATE are handled by their callers before reaching here
 // (see draw_narrow_slot/draw_wide_slot/measure_narrow_slot_content_width),
 // so they fall through to the same NULL-icon default as any unhandled value.
-static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_size_out,
+static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_out,
                               char *text_out, size_t text_len) {
+  *icon_out = (Icon){0};
   switch (type) {
     case SLOT_HEART:
-      *icon_out = s_heart_icon_bitmap;
+      icon_out->bitmap = s_heart_icon_bitmap;
       *icon_size_out = HEART_ICON_SIZE;
       if (s_heart_rate_bpm == NO_HEART_RATE_READING) {
         snprintf(text_out, text_len, "--");
@@ -396,7 +446,7 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
       }
       break;
     case SLOT_STEPS:
-      *icon_out = s_steps_icon_bitmap;
+      icon_out->bitmap = s_steps_icon_bitmap;
       *icon_size_out = STEPS_ICON_SIZE;
       if (s_steps_count == NO_STEPS_READING) {
         snprintf(text_out, text_len, "--");
@@ -416,7 +466,7 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
       }
       break;
     case SLOT_BATTERY:
-      *icon_out = s_battery_charging ? s_battery_icon_charging_bitmap : s_battery_icon_bitmap;
+      icon_out->bitmap = s_battery_charging ? s_battery_icon_charging_bitmap : s_battery_icon_bitmap;
       *icon_size_out = BATTERY_ICON_SIZE;
       // Bare number, no "%" -- the stock font's "%" glyph has two tiny
       // isolated dot marks that alias into a checkerboard at any point
@@ -426,23 +476,12 @@ static void get_slot_content(SlotType type, GBitmap **icon_out, int16_t *icon_si
       break;
     case SLOT_WEATHER:
       format_weather_text(text_out, text_len);
-      // Recreated each call rather than cached -- the icon index can
-      // change between calls (a fresh AppMessage) and this is a cheap
-      // sub-bitmap view into s_weather_icons_bitmap's existing pixel data,
-      // not a copy.
-      if (s_weather_icon_bitmap) {
-        gbitmap_destroy(s_weather_icon_bitmap);
-      }
-      s_weather_icon_bitmap = gbitmap_create_as_sub_bitmap(
-          s_weather_icons_bitmap,
-          GRect(s_weather_icon_index * WEATHER_ICON_SIZE, 0, WEATHER_ICON_SIZE, WEATHER_ICON_SIZE));
-      *icon_out = s_weather_icon_bitmap;
+      icon_out->pdc = s_weather_icon_images[s_weather_icon_index];
       *icon_size_out = WEATHER_ICON_SIZE;
       break;
     case SLOT_NONE:
     case SLOT_DATE:
     default:
-      *icon_out = NULL;
       *icon_size_out = 0;
       text_out[0] = '\0';
       break;
@@ -458,7 +497,7 @@ static int16_t measure_narrow_slot_content_width(GRect bounds, SlotType type) {
   if (type == SLOT_NONE) return 0;
   if (type == SLOT_DATE) return measure_date_badge_content_width(bounds);
 
-  GBitmap *icon;
+  Icon icon;
   int16_t icon_size;
   char text[SLOT_TEXT_LEN];
   get_slot_content(type, &icon, &icon_size, text, sizeof(text));
@@ -478,7 +517,7 @@ static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
     return;
   }
 
-  GBitmap *icon;
+  Icon icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
   get_slot_content(type, &icon, &icon_size, text, sizeof(text));
@@ -494,7 +533,7 @@ static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
 // with no FreeType mono-hinting advance-width bug (see CLAUDE.md) — no
 // trackingAdjust needed.
 static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPosition position,
-                           GBitmap *icon, int16_t icon_size, const char *text) {
+                           Icon icon, int16_t icon_size, const char *text) {
   GSize text_size = graphics_text_layout_get_content_size(
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentLeft);
@@ -516,8 +555,7 @@ static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPositio
   }
   int16_t start_x = area.center_x - total_width / 2;
 
-  graphics_context_set_compositing_mode(ctx, GCompOpSet);
-  graphics_draw_bitmap_in_rect(ctx, icon, GRect(start_x, row_top, icon_size, icon_size));
+  draw_icon_in_rect(ctx, icon, GRect(start_x, row_top, icon_size, icon_size));
 
   // PixelRound.ttf renders text top-anchored (ink starts exactly at the
   // GRect's top edge, no descent margin -- see the layout comment above
@@ -548,7 +586,7 @@ static void draw_wide_slot(GContext *ctx, GRect bounds, SafeArea area,
     return;
   }
 
-  GBitmap *icon;
+  Icon icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
   get_slot_content(type, &icon, &icon_size, text, sizeof(text));
@@ -747,7 +785,20 @@ static void main_window_load(Window *window) {
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_56));
   s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
 
-  s_weather_icons_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_WEATHER_ICONS);
+  // Indices must match weather.js's ICON_SUNNY..ICON_HEAVY_SNOW ordering.
+  uint32_t weather_resource_ids[WEATHER_ICON_COUNT] = {
+    RESOURCE_ID_IMAGE_WEATHER_SUNNY,
+    RESOURCE_ID_IMAGE_WEATHER_PARTLY_CLOUDY,
+    RESOURCE_ID_IMAGE_WEATHER_CLOUDY,
+    RESOURCE_ID_IMAGE_WEATHER_GENERIC,
+    RESOURCE_ID_IMAGE_WEATHER_LIGHT_RAIN,
+    RESOURCE_ID_IMAGE_WEATHER_HEAVY_RAIN,
+    RESOURCE_ID_IMAGE_WEATHER_LIGHT_SNOW,
+    RESOURCE_ID_IMAGE_WEATHER_HEAVY_SNOW,
+  };
+  for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
+    s_weather_icon_images[i] = gdraw_command_image_create_with_resource(weather_resource_ids[i]);
+  }
   s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
@@ -761,10 +812,9 @@ static void main_window_load(Window *window) {
 
 static void main_window_unload(Window *window) {
   layer_destroy(s_canvas_layer);
-  if (s_weather_icon_bitmap) {
-    gbitmap_destroy(s_weather_icon_bitmap);
+  for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
+    gdraw_command_image_destroy(s_weather_icon_images[i]);
   }
-  gbitmap_destroy(s_weather_icons_bitmap);
   gbitmap_destroy(s_steps_icon_bitmap);
   gbitmap_destroy(s_battery_icon_bitmap);
   gbitmap_destroy(s_battery_icon_charging_bitmap);

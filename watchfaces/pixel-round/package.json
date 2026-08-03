@@ -56,10 +56,44 @@
           "pixelHeight": 14
         },
         {
-          "type": "bitmap",
-          "name": "IMAGE_WEATHER_ICONS",
-          "file": "images/weather-icons.png",
-          "memoryFormat": "8Bit"
+          "type": "raw",
+          "name": "IMAGE_WEATHER_SUNNY",
+          "file": "images/weather-sunny.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_PARTLY_CLOUDY",
+          "file": "images/weather-partly-cloudy.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_CLOUDY",
+          "file": "images/weather-cloudy.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_GENERIC",
+          "file": "images/weather-generic.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_LIGHT_RAIN",
+          "file": "images/weather-light-rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_HEAVY_RAIN",
+          "file": "images/weather-heavy-rain.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_LIGHT_SNOW",
+          "file": "images/weather-light-snow.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_WEATHER_HEAVY_SNOW",
+          "file": "images/weather-heavy-snow.pdc"
         },
         {
           "type": "bitmap",

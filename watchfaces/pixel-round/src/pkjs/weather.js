@@ -4,7 +4,8 @@
 // the watch) follows freakified/TimeStylePebble and coredevices'
 // weather-watchface template.
 
-// weather-icons.png cell order — must match src/c/main.c.
+// Icon index order — must match the weather_resource_ids array in
+// src/c/main.c's main_window_load.
 var ICON_SUNNY = 0;
 var ICON_PARTLY_CLOUDY = 1;
 var ICON_CLOUDY = 2;

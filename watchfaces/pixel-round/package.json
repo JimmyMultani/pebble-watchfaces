@@ -96,10 +96,9 @@
           "file": "images/weather-heavy-snow.pdc"
         },
         {
-          "type": "bitmap",
+          "type": "raw",
           "name": "IMAGE_STEPS_ICON",
-          "file": "images/steps-icon.png",
-          "memoryFormat": "8Bit"
+          "file": "images/steps-icon.pdc"
         },
         {
           "type": "bitmap",

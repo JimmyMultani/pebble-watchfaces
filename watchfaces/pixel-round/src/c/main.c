@@ -1,11 +1,12 @@
 #include <pebble.h>
 
-// 25, not 24 like the other icon slots -- native size of the
-// pebble-dev/iconography weather SVGs (see resources/images/THIRD_PARTY_NOTICES.md),
-// drawn as GDrawCommandImage at their own bounding box rather than scaled.
+// 25, not 24 like the two still-bitmap icon slots (battery/heart) -- native
+// size of the pebble-dev/iconography SVGs (see
+// resources/images/THIRD_PARTY_NOTICES.md), drawn as GDrawCommandImage at
+// their own bounding box rather than scaled.
 #define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
-#define STEPS_ICON_SIZE 24
+#define STEPS_ICON_SIZE 25
 #define BATTERY_ICON_SIZE 24
 #define HEART_ICON_SIZE 24
 #define SAFE_AREA_MARGIN 6
@@ -81,12 +82,12 @@ static GFont s_time_font;
 // loading the exact same font resource; consolidated since Date now renders
 // through the same badge code paths as every other slot.
 static GFont s_badge_font;
-// Weather icons are vector (GDrawCommandImage, loaded from .pdc resources)
-// rather than GBitmap like the other three -- see retint_icons and
-// get_slot_content. Indexed by the same 0-7 code weather.js sends over
-// AppMessage (s_weather_icon_index).
+// Weather and steps icons are vector (GDrawCommandImage, loaded from .pdc
+// resources) rather than GBitmap like the remaining two -- see retint_icons
+// and get_slot_content. s_weather_icon_images is indexed by the same 0-7
+// code weather.js sends over AppMessage (s_weather_icon_index).
 static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
-static GBitmap *s_steps_icon_bitmap;
+static GDrawCommandImage *s_steps_icon_image;
 static GBitmap *s_battery_icon_bitmap;
 static GBitmap *s_battery_icon_charging_bitmap;
 static GBitmap *s_heart_icon_bitmap;
@@ -170,7 +171,7 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   }
 }
 
-// The icon bitmaps (weather/steps/battery/heart) are declared with
+// The remaining icon bitmaps (battery/heart) are declared with
 // memoryFormat "8Bit" in package.json and are hard-alpha-thresholded PNGs
 // (fully opaque or fully transparent, no soft edges -- see CLAUDE.md), so
 // every opaque pixel's GColor8 byte has its top 2 (alpha) bits set
@@ -213,7 +214,7 @@ static void retint_icons(GColor color) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     retint_pdc_to_color(s_weather_icon_images[i], color);
   }
-  retint_bitmap_to_color(s_steps_icon_bitmap, color);
+  retint_pdc_to_color(s_steps_icon_image, color);
   retint_bitmap_to_color(s_battery_icon_bitmap, color);
   retint_bitmap_to_color(s_battery_icon_charging_bitmap, color);
   retint_bitmap_to_color(s_heart_icon_bitmap, color);
@@ -456,7 +457,7 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       }
       break;
     case SLOT_STEPS:
-      icon_out->bitmap = s_steps_icon_bitmap;
+      icon_out->pdc = s_steps_icon_image;
       *icon_size_out = STEPS_ICON_SIZE;
       if (s_steps_count == NO_STEPS_READING) {
         snprintf(text_out, text_len, "--");
@@ -808,7 +809,7 @@ static void main_window_load(Window *window) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     s_weather_icon_images[i] = gdraw_command_image_create_with_resource(weather_resource_ids[i]);
   }
-  s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
+  s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
   s_heart_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
@@ -824,7 +825,7 @@ static void main_window_unload(Window *window) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     gdraw_command_image_destroy(s_weather_icon_images[i]);
   }
-  gbitmap_destroy(s_steps_icon_bitmap);
+  gdraw_command_image_destroy(s_steps_icon_image);
   gbitmap_destroy(s_battery_icon_bitmap);
   gbitmap_destroy(s_battery_icon_charging_bitmap);
   gbitmap_destroy(s_heart_icon_bitmap);

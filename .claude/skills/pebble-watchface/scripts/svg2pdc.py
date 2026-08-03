@@ -59,10 +59,25 @@ it exactly, mirroring the original script's own point validation -- current
 pebble-dev/iconography coordinates are all whole numbers so this never
 fires today, but it's a safety net for whatever source art issues #41-43
 end up using.
+
+Issue #41's icon (icons/25px_Steps.svg) turned out to need one more thing:
+<path> support, straight-line commands only (M/L/H/V/Z -- no curves). It
+also introduced a shape this script hadn't seen yet -- a fill-only closed
+silhouette layered under a stroke-only detail path -- which is why elements
+are now required to carry an explicit stroke (skip_no_stroke) before being
+converted at all. Emitting the fill-only path too would have been
+pointless: retinting sets fill and stroke to the same runtime color (see
+retint_icons() in main.c), so a solid same-colored fill sitting under the
+detail path's interior lines would swallow them. Checking the stroke
+path's subpaths against the fill path's outline confirmed they already
+retrace the full boundary on their own (each vertex where the outline
+naturally splits into a new open subpath), so the fill path was never
+needed for legibility -- just dropped.
 """
 
 import argparse
 import math
+import re
 import struct
 import xml.etree.ElementTree as ET
 
@@ -133,6 +148,71 @@ def parse_points(el):
     raise ValueError(f"Unsupported element: <{tag}>")
 
 
+PATH_TOKEN_RE = re.compile(r"[MLHVZ]|-?\d+\.?\d*")
+
+
+def parse_path_subpaths(d):
+    """Split a <path> d attribute into subpaths of (x, y) points.
+
+    Only M/L/H/V/Z (absolute, straight-line) commands are supported --
+    enough for icons/25px_Steps.svg (see module docstring). A subpath ends
+    at the next M or the end of the string; Z closes it back to its first
+    point. Degenerate subpaths (Illustrator sometimes exports zero-length
+    M-only leftovers, e.g. Pebble_25x25_Activity.svg) collapse to fewer
+    than 2 points and are dropped by the caller rather than here, since
+    "valid subpath" is a property the caller (which knows whether it's
+    about to emit a draw command) should decide, not this parser.
+    """
+    tokens = PATH_TOKEN_RE.findall(d)
+    subpaths = []
+    current = []
+    cmd = None
+    cx = cy = 0.0
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t in ("M", "L", "H", "V", "Z"):
+            cmd = t
+            i += 1
+            if cmd == "Z":
+                if current:
+                    current.append(current[0])
+                continue
+        if cmd == "M":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            if current:
+                subpaths.append(current)
+            current = [(cx, cy)]
+            cmd = "L"  # subsequent bare coordinate pairs are implicit lineto
+        elif cmd == "L":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            current.append((cx, cy))
+        elif cmd == "H":
+            cx = float(tokens[i])
+            i += 1
+            current.append((cx, cy))
+        elif cmd == "V":
+            cy = float(tokens[i])
+            i += 1
+            current.append((cx, cy))
+        else:
+            raise ValueError(f"Unsupported path command in: {d}")
+    if current:
+        subpaths.append(current)
+    return subpaths
+
+
+def has_stroke(el):
+    # icons/25px_Steps.svg layers a fill-only closed silhouette under a
+    # stroke-only detail path (see module docstring) -- only the latter is
+    # meant to become a draw command, so require an explicit, non-"none"
+    # stroke rather than converting every shape tag unconditionally.
+    stroke = el.get("stroke")
+    return stroke is not None and stroke.lower() != "none"
+
+
 def serialize_path(points, path_open, stroke_width):
     body = struct.pack(
         "<BBBBBBB",
@@ -157,20 +237,33 @@ def convert(svg_path):
     commands = []
     for el in root:
         tag = el.tag[len(XMLNS):]
-        if tag not in ("line", "polyline", "polygon"):
+        if tag not in ("line", "polyline", "polygon", "path"):
             continue
         if el.get("display") == "none":
             continue
-        points = parse_points(el)
-        for x, y in points:
-            warn_if_off_precise_grid(x, f"{tag} x")
-            warn_if_off_precise_grid(y, f"{tag} y")
+        if not has_stroke(el):
+            continue
         # Read directly from the SVG rather than assuming a fixed width --
         # every pebble-dev/iconography weather icon happens to use "2", but
         # hardcoding that would silently mis-stroke a future icon with a
         # different value instead of just using what's actually there.
         stroke_width = int(float(el.get("stroke-width", "2")))
-        commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width))
+
+        if tag == "path":
+            for points in parse_path_subpaths(el.get("d", "")):
+                if len(points) < 2:
+                    continue  # degenerate M-only leftover, see parse_path_subpaths
+                closed = points[0] == points[-1] and len(points) > 2
+                for x, y in points:
+                    warn_if_off_precise_grid(x, f"{tag} x")
+                    warn_if_off_precise_grid(y, f"{tag} y")
+                commands.append(serialize_path(points, path_open=not closed, stroke_width=stroke_width))
+        else:
+            points = parse_points(el)
+            for x, y in points:
+                warn_if_off_precise_grid(x, f"{tag} x")
+                warn_if_off_precise_grid(y, f"{tag} y")
+            commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width))
 
     body = struct.pack("<H", len(commands)) + b"".join(commands)
     header = struct.pack("<BBhh", DRAW_COMMAND_VERSION, 0, round(width), round(height))

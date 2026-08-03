@@ -23,9 +23,9 @@
 // (left/right, icon stacked above text -- draw_narrow_badge) and wide
 // (top/bottom, icon beside text -- draw_wide_row). Two separate values, not
 // one, because the two layouts read differently at the same gap -- narrow's
-// badges are already tight on vertical room, so its gap is smaller than
-// wide's.
-#define NARROW_BADGE_ICON_GAP 4
+// icon and text sit directly above/below each other, so it reads as
+// cramped at a given gap well before wide's side-by-side arrangement does.
+#define NARROW_BADGE_ICON_GAP 8
 #define WIDE_ROW_ICON_GAP 6
 
 // Which complication occupies each of the 4 slots (top/bottom/left/right),

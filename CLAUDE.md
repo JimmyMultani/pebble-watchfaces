@@ -53,10 +53,18 @@ topic under `docs/gotchas/`. Summary below, grouped the same way.
 **Emulator quirks** — [docs/gotchas/emulator-quirks.md](docs/gotchas/emulator-quirks.md)
 - Emulator health-data injection (`emu-steps`, `emu-heart-rate`) doesn't propagate to `health_service_*` reads on this pinned SDK — verify what compiles/branches correctly, note live values as unverified pending real hardware.
 - `emu-battery --percent` works; `--charging` doesn't propagate, and the subscribe event never fires — poll `battery_state_service_peek()` on a timer instead.
-- QEMU's SDL emulator window can freeze on a stale frame across repeated `pebble install`s even though the framebuffer is current — `pebble kill` then reinstall to force a fresh window.
-- To stress-test badge content growth, hardcode the test value at the C source rather than relying on `pebble send-app-message`/Clay sync, which can race with pkjs's own settings sync in the emulator.
+- QEMU's SDL emulator window can freeze on a stale frame across repeated `pebble install`s even though the framebuffer is current — `pebble kill` then reinstall to force a fresh window; a *partial*-redraw artifact (a genuinely corrupted glyph) can still survive that, fixable by nudging the window's position to force SDL to fully repaint.
+- To stress-test badge content growth, hardcode the test value at the C source rather than relying on `pebble send-app-message`/Clay sync, which can race with pkjs's own settings sync in the emulator — and if the same value is also set from a live AppMessage handler, pin it there too, or that handler overwrites the hardcoded default within seconds.
+- `pebble screenshot`/`pebble logs` can fail outright (handshake timeout) in a sandboxed dev environment even though `pebble install` works fine — fall back to macOS `screencapture`, with the window focus-switch and the capture issued in one `osascript` call so a separate Bash call can't let the terminal steal focus back first.
 
 **Build & resources** — [docs/gotchas/build-and-resources.md](docs/gotchas/build-and-resources.md)
 - Bitmap resources need hard binary alpha (threshold to fully opaque/transparent) — antialiased PNGs come back corrupted after Pebble's PNG→pbl-png conversion.
 - `package.json` `pebble` block changes (e.g. `messageKeys`) need `pebble clean` first, or generated headers go stale.
 - `@rebble/clay`'s `select` always sends a string, never a number — read via `tuple->value->cstring` + `atoi()`, not `->value->int32`.
+
+**Vector icon conversion (SVG → PDC)** — [docs/gotchas/vector-icon-conversion.md](docs/gotchas/vector-icon-conversion.md)
+- A firmware quirk found in one draw path (runtime line-stroke width quantization) doesn't necessarily apply to another (PDC precise-path stroking) — confirm which code path is actually in play before routing around a "bug."
+- Manually reconstructing a stroke as fill geometry (segment quads + joints) fights an unwinnable thick-enough-to-fill-cleanly vs. thin-enough-to-match-the-source tradeoff — every joint style (circle/square/miter-wedge) has its own failure mode.
+- The actual fix: emit PDC precise-path (type 3) commands with both `fill_color` and `stroke_color` set directly from the source SVG's own stroke-width, and let Pebble's firmware draw the stroke (joins included) natively — confirmed by matching a real published watchface's own `.pdc` byte structure (`freakified/TimeStylePebble`). No manual joint geometry needed.
+- When fixing one icon's geometry, re-render the *whole* icon set against its source SVGs side by side, not just the one on-device screenshot — a thickness fix for one icon can visibly distort every other icon's proportions.
+- Retinting a native stroke+fill icon needs both `gdraw_command_set_fill_color` and `gdraw_command_set_stroke_color` — fill alone leaves the stroke stuck at its baked-in placeholder color.

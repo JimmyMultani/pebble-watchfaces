@@ -58,4 +58,32 @@ does on real hardware, found on this pinned SDK/`pebble-tool` combination
   static default, or hardcoding the formatted string at the draw call
   (both reverted before committing — confirm via `git diff` that no test
   code is left behind), is faster and more reliable than debugging why the
-  injected AppMessage isn't landing.
+  injected AppMessage isn't landing. Changing the static initializer alone
+  isn't always enough, though: if the same value is also set from a live
+  `AppMessage` inbox handler (e.g. weather updates that pkjs sends shortly
+  after launch, independent of Clay settings sync), that handler
+  overwrites the hardcoded default within a few seconds — pin the
+  assignment inside the handler too (e.g. right after the real
+  `dict_find`/tuple read) for the forced value to actually stick long
+  enough to screenshot.
+- **`pebble screenshot` and `pebble logs` reliably failed in this sandboxed
+  dev environment** (`libpebble2.exceptions.TimeoutError` on the initial
+  `WatchVersion` handshake, every retry, regardless of delay), while
+  `pebble install --emulator <platform>` itself worked fine — ruling out a
+  dead emulator process. A working fallback: macOS `screencapture` against
+  the QEMU app's own window, with the focus-switch and the capture issued
+  in a *single* `osascript` call (`tell ... to set frontmost`, `delay`,
+  `do shell script "screencapture ..."`, all in one invocation) — splitting
+  those across separate Bash calls let VS Code's terminal panel reclaim
+  focus in between, silently capturing the wrong window instead of QEMU.
+  Also fetch the QEMU window's `{position, size}` fresh before every
+  capture (via the same `osascript` call, so it can't go stale) rather than
+  reusing coordinates from an earlier screenshot — the window's size was
+  observed changing between installs. Separately, a stale *partial*
+  redraw (not just a fully frozen frame — see below) can survive even a
+  `pebble kill` + reinstall cycle, visible as a genuinely corrupted glyph
+  (part of one digit rendered, part left over from the previous frame);
+  nudging the QEMU window's position by a few pixels and back (via
+  `osascript`'s `set position of window 1`) forces SDL to fully repaint
+  and is a quick way to confirm whether a suspicious render is real or a
+  host-side display artifact before concluding the C code is at fault.

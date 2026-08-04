@@ -51,6 +51,14 @@
         },
         {
           "type": "font",
+          "name": "FONT_PIXEL_ROUND_70",
+          "file": "fonts/PixelRound.ttf",
+          "pixelHeight": 70,
+          "characterRegex": "[0-9]",
+          "targetPlatforms": ["gabbro"]
+        },
+        {
+          "type": "font",
           "name": "FONT_PIXEL_ROUND_14",
           "file": "fonts/PixelRound.ttf",
           "pixelHeight": 14

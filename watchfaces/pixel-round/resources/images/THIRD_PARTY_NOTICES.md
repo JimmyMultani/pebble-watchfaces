@@ -9,7 +9,9 @@ Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)
 Converted from SVG to Pebble Draw Command (`.pdc`) format via
 `.claude/skills/pebble-watchface/scripts/svg2pdc.py`. Fill/stroke colors are
 not preserved by the conversion — icons render as outline glyphs recolored at
-runtime to the watchface's theme text color (see `retint_icons()` in
+runtime to the watchface's theme colors (closed-shape fill to the background
+color, stroke to the text color, matching the source SVGs' own
+`fill="#FFFFFF"`/`stroke="#000000"` convention — see `retint_icons()` in
 `src/c/main.c`).
 
 ## Steps icon (`steps-icon.pdc`)

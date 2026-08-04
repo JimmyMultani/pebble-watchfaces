@@ -212,37 +212,55 @@ static void retint_bitmap_to_color(GBitmap *bitmap, GColor color) {
   }
 }
 
-// Every command gets its stroke retinted, but fill only if svg2pdc.py
-// actually baked one in (closed-path commands; see FILL_COLOR_PLACEHOLDER
-// vs FILL_COLOR_CLEAR in that script). An open path's fill is left at
-// GColorClear on purpose -- Pebble fills an open path by implicitly
-// closing it back to its start point, and stomping that clear fill back
-// to an opaque color here would put a filled wedge across every
+// Fill and stroke retint to two DIFFERENT colors, not one. svg2pdc.py's
+// source SVGs draw closed shapes with fill="#FFFFFF" (whatever's behind
+// them) and stroke="#000000" (ink) -- e.g. weather-generic.pdc's sun and
+// cloud are overlapping closed shapes where the cloud's white fill is
+// what hides the sun's covered portion. Retinting both to the same ink
+// color (the old behavior) turned every closed shape into a solid
+// same-colored blob: harmless for icons whose closed shapes don't
+// overlap, but for weather-generic it also destroyed the fill's real
+// job, so nothing occluded the sun and its hidden portion showed through
+// once retinted. Using the actual theme background color for fill
+// (instead of ink, or instead of leaving it fully transparent) restores
+// that occlusion exactly, because gdraw_command_list_iterate draws
+// commands in the same order svg2pdc.py serialized them in -- the same
+// document order the source SVG itself relies on for correct z-order.
+// An open path's fill is left alone on purpose -- see FILL_COLOR_PLACEHOLDER
+// vs FILL_COLOR_CLEAR in that script. Pebble fills an open path by
+// implicitly closing it back to its start point, and stomping that clear
+// fill back to an opaque color here would put a filled wedge across every
 // multi-point open command that isn't in the source art (confirmed
 // against freakified/TimeStylePebble's own HEALTH_STEPS.pdc, which uses
 // the same clear-fill-for-open-paths convention).
+typedef struct {
+  GColor fill;
+  GColor stroke;
+} RetintColors;
+
 static bool retint_pdc_command(GDrawCommand *command, uint32_t index, void *context) {
-  GColor color = *(GColor *)context;
+  RetintColors *colors = (RetintColors *)context;
   if (gdraw_command_get_fill_color(command).a != 0) {
-    gdraw_command_set_fill_color(command, color);
+    gdraw_command_set_fill_color(command, colors->fill);
   }
-  gdraw_command_set_stroke_color(command, color);
+  gdraw_command_set_stroke_color(command, colors->stroke);
   return true;
 }
 
-static void retint_pdc_to_color(GDrawCommandImage *image, GColor color) {
+static void retint_pdc_to_colors(GDrawCommandImage *image, GColor fill, GColor stroke) {
   if (!image) return;
-  gdraw_command_list_iterate(gdraw_command_image_get_command_list(image), retint_pdc_command, &color);
+  RetintColors colors = { .fill = fill, .stroke = stroke };
+  gdraw_command_list_iterate(gdraw_command_image_get_command_list(image), retint_pdc_command, &colors);
 }
 
-static void retint_icons(GColor color) {
+static void retint_icons(GColor background, GColor text) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
-    retint_pdc_to_color(s_weather_icon_images[i], color);
+    retint_pdc_to_colors(s_weather_icon_images[i], background, text);
   }
-  retint_pdc_to_color(s_steps_icon_image, color);
-  retint_bitmap_to_color(s_battery_icon_bitmap, color);
-  retint_bitmap_to_color(s_battery_icon_charging_bitmap, color);
-  retint_bitmap_to_color(s_heart_icon_bitmap, color);
+  retint_pdc_to_colors(s_steps_icon_image, background, text);
+  retint_bitmap_to_color(s_battery_icon_bitmap, text);
+  retint_bitmap_to_color(s_battery_icon_charging_bitmap, text);
+  retint_bitmap_to_color(s_heart_icon_bitmap, text);
 }
 
 // The bottom edge of the minute row -- the anchor a ROW_POSITION_BOTTOM wide
@@ -720,12 +738,16 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   if (bg_tuple) {
     s_color_background = GColorFromHEX(bg_tuple->value->int32);
     window_set_background_color(s_main_window, s_color_background);
+    // Icon fills retint to background too (see retint_icons) -- a
+    // background-only change needs its own re-retint, not just a text
+    // color change, or icon fills go stale against the new background.
+    retint_icons(s_color_background, s_color_text);
   }
 
   Tuple *text_tuple = dict_find(iterator, MESSAGE_KEY_colorText);
   if (text_tuple) {
     s_color_text = GColorFromHEX(text_tuple->value->int32);
-    retint_icons(s_color_text);
+    retint_icons(s_color_background, s_color_text);
   }
 
   Tuple *accent_tuple = dict_find(iterator, MESSAGE_KEY_colorAccent);
@@ -842,7 +864,7 @@ static void main_window_load(Window *window) {
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
   s_heart_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
-  retint_icons(s_color_text);
+  retint_icons(s_color_background, s_color_text);
 
   s_canvas_layer = layer_create(bounds);
   layer_set_update_proc(s_canvas_layer, canvas_update_proc);

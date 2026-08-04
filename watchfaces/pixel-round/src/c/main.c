@@ -13,7 +13,20 @@
 #define NO_STEPS_READING INT32_MIN
 #define NO_HEART_RATE_READING INT32_MIN
 #define BADGE_EDGE_MARGIN 5
+// gabbro's real display (260x260) has more vertical room than emery's, so
+// its time digits render at a dedicated larger size (FONT_PIXEL_ROUND_70,
+// package.json) instead of sharing emery's 56px font. 70 is 10*7, staying
+// on the PixelRound.ttf 7-row grid (see font-resource-pipeline.md gotcha on
+// why non-multiples of 7 land glyph edges on fractional pixels), and keeps
+// available_above/below (time_row1_top_for / minutes_bottom_for) at 56px on
+// gabbro -- at or above emery's already-shipping 54px, so top/bottom
+// complication badges don't get any tighter than the platform where that
+// margin is already proven safe.
+#ifdef PBL_PLATFORM_GABBRO
+#define TIME_ROW_HEIGHT 70
+#else
 #define TIME_ROW_HEIGHT 56
+#endif
 #define TIME_ROW_GAP 8
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
@@ -791,7 +804,11 @@ static void main_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
 
+#ifdef PBL_PLATFORM_GABBRO
+  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_70));
+#else
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_56));
+#endif
   s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
 
   // Indices must match weather.js's ICON_SUNNY..ICON_HEAVY_SNOW ordering.

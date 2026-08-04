@@ -59,10 +59,61 @@ it exactly, mirroring the original script's own point validation -- current
 pebble-dev/iconography coordinates are all whole numbers so this never
 fires today, but it's a safety net for whatever source art issues #41-43
 end up using.
+
+Issue #41's icon (icons/25px_Steps.svg) turned out to need one more thing:
+<path> support, straight-line commands only (M/L/H/V/Z -- no curves). It
+also introduced a shape this script hadn't seen yet -- a fill-only closed
+silhouette layered under a stroke-only detail path -- which is why elements
+are now required to carry an explicit stroke (has_stroke) before being
+converted at all. Emitting the fill-only path too would have been
+pointless: retinting sets fill and stroke to the same runtime color (see
+retint_icons() in main.c), so a solid same-colored fill sitting under the
+detail path's interior lines would swallow them. Checking the stroke
+path's subpaths against the fill path's outline confirmed they already
+retrace the full boundary on their own (each vertex where the outline
+naturally splits into a new open subpath), so the fill path was never
+needed for legibility -- just dropped.
+
+Steps also exposed a fill-color bug that #40's weather icons never
+triggered: every command used to get FILL_COLOR_PLACEHOLDER regardless of
+open/closed. Harmless for weather, since every one of its open commands
+was a plain 2-point <line> -- Pebble fills an open path by implicitly
+closing it back to its start point, and a 2-point path's implicit closure
+just retraces the same line (zero area). Steps' source path splits into
+several open subpaths with 4-8 points each (an artifact of how it was
+authored, not a design choice), so those implicit closures became real
+filled wedges -- ones that happened to tile into something that read as a
+plausible solid silhouette with tread-mark cutouts, but was really just
+gaps where adjacent wedges didn't quite meet. Confirmed by decoding a real
+published watchface's own icon (freakified/TimeStylePebble,
+resources/data/HEALTH_STEPS.pdc): its single closed silhouette command
+uses fill_color=0xff, and its open interior-detail commands use
+fill_color=0x00 (clear) specifically so they DON'T get an implicit-closure
+fill. Fixed the same way here: closed paths keep the opaque fill
+placeholder, open paths get a clear one -- see FILL_COLOR_CLEAR and
+serialize_path. retint_pdc_command (main.c) has to cooperate by leaving an
+already-clear fill alone rather than stomping it back to the theme color
+on every retint.
+
+Steps ultimately shipped from a different source than the one described
+above, though: icons/25px_Steps.svg's shoe silhouette read fine as pure
+line art, but pebbleos/Pebble_25x25_Activity.svg's trend-graph glyph
+looked better once actually compared side by side in the emulator. Its
+outer boundary (unlike Steps') is one real closed <polygon> with both
+fill and stroke -- exactly the shape the fill-color fix above was written
+to render *correctly* (solid, matching HEALTH_STEPS.pdc's own closed
+command), but "correct" here still wasn't the wanted look: a large solid
+same-colored silhouette swallows its own outline and every interior
+accent line, the same swallowing problem the fix above solved for
+Steps' open subpaths, just for a closed one this time. --hollow (see
+main()) is the general escape hatch: force every command's fill clear
+regardless of open/closed, for icons where "outline everything" beats
+"fill what's technically fillable."
 """
 
 import argparse
 import math
+import re
 import struct
 import xml.etree.ElementTree as ET
 
@@ -72,6 +123,7 @@ DRAW_COMMAND_VERSION = 1
 DRAW_COMMAND_TYPE_PRECISE_PATH = 3
 
 FILL_COLOR_PLACEHOLDER = 0xC0  # full-alpha black; overwritten at runtime
+FILL_COLOR_CLEAR = 0x00  # fully transparent; skipped by retint_pdc_command, not overwritten
 STROKE_COLOR_PLACEHOLDER = 0xC0  # same -- overwritten at runtime
 
 
@@ -133,14 +185,87 @@ def parse_points(el):
     raise ValueError(f"Unsupported element: <{tag}>")
 
 
-def serialize_path(points, path_open, stroke_width):
+PATH_TOKEN_RE = re.compile(r"[MLHVZ]|-?\d+\.?\d*")
+
+
+def parse_path_subpaths(d):
+    """Split a <path> d attribute into subpaths of (x, y) points.
+
+    Only M/L/H/V/Z (absolute, straight-line) commands are supported --
+    enough for icons/25px_Steps.svg (see module docstring). A subpath ends
+    at the next M or the end of the string; Z closes it back to its first
+    point. Degenerate subpaths (Illustrator sometimes exports zero-length
+    M-only leftovers, e.g. Pebble_25x25_Activity.svg) collapse to fewer
+    than 2 points and are dropped by the caller rather than here, since
+    "valid subpath" is a property the caller (which knows whether it's
+    about to emit a draw command) should decide, not this parser.
+    """
+    tokens = PATH_TOKEN_RE.findall(d)
+    subpaths = []
+    current = []
+    cmd = None
+    cx = cy = 0.0
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t in ("M", "L", "H", "V", "Z"):
+            cmd = t
+            i += 1
+            if cmd == "Z":
+                if current:
+                    current.append(current[0])
+                continue
+        if cmd == "M":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            if current:
+                subpaths.append(current)
+            current = [(cx, cy)]
+            cmd = "L"  # subsequent bare coordinate pairs are implicit lineto
+        elif cmd == "L":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            i += 2
+            current.append((cx, cy))
+        elif cmd == "H":
+            cx = float(tokens[i])
+            i += 1
+            current.append((cx, cy))
+        elif cmd == "V":
+            cy = float(tokens[i])
+            i += 1
+            current.append((cx, cy))
+        else:
+            raise ValueError(f"Unsupported path command in: {d}")
+    if current:
+        subpaths.append(current)
+    return subpaths
+
+
+def has_stroke(el):
+    # icons/25px_Steps.svg layers a fill-only closed silhouette under a
+    # stroke-only detail path (see module docstring) -- only the latter is
+    # meant to become a draw command, so require an explicit, non-"none"
+    # stroke rather than converting every shape tag unconditionally.
+    stroke = el.get("stroke")
+    return stroke is not None and stroke.lower() != "none"
+
+
+def serialize_path(points, path_open, stroke_width, hollow=False):
+    # Only a closed path has a real fill region -- filling an open path
+    # means Pebble implicitly closes it back to its start point first, so
+    # a multi-point open path (more than a straight there-and-back 2-point
+    # line) would get a filled wedge that isn't in the source art. Clear
+    # fill for open paths, matching freakified/TimeStylePebble's own
+    # HEALTH_STEPS.pdc (see module docstring). hollow overrides this for
+    # closed paths too -- see module docstring's Activity/--hollow note.
+    fill_color = FILL_COLOR_CLEAR if (path_open or hollow) else FILL_COLOR_PLACEHOLDER
     body = struct.pack(
         "<BBBBBBB",
         DRAW_COMMAND_TYPE_PRECISE_PATH,
         0,  # flags
         STROKE_COLOR_PLACEHOLDER,
         stroke_width,
-        FILL_COLOR_PLACEHOLDER,
+        fill_color,
         1 if path_open else 0,
         0,  # unused byte in path command
     )
@@ -150,27 +275,40 @@ def serialize_path(points, path_open, stroke_width):
     return body
 
 
-def convert(svg_path):
+def convert(svg_path, hollow=False):
     root = ET.parse(svg_path).getroot()
     width, height = get_viewbox_size(root)
 
     commands = []
     for el in root:
         tag = el.tag[len(XMLNS):]
-        if tag not in ("line", "polyline", "polygon"):
+        if tag not in ("line", "polyline", "polygon", "path"):
             continue
         if el.get("display") == "none":
             continue
-        points = parse_points(el)
-        for x, y in points:
-            warn_if_off_precise_grid(x, f"{tag} x")
-            warn_if_off_precise_grid(y, f"{tag} y")
+        if not has_stroke(el):
+            continue
         # Read directly from the SVG rather than assuming a fixed width --
         # every pebble-dev/iconography weather icon happens to use "2", but
         # hardcoding that would silently mis-stroke a future icon with a
         # different value instead of just using what's actually there.
         stroke_width = int(float(el.get("stroke-width", "2")))
-        commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width))
+
+        if tag == "path":
+            for points in parse_path_subpaths(el.get("d", "")):
+                if len(points) < 2:
+                    continue  # degenerate M-only leftover, see parse_path_subpaths
+                closed = points[0] == points[-1] and len(points) > 2
+                for x, y in points:
+                    warn_if_off_precise_grid(x, f"{tag} x")
+                    warn_if_off_precise_grid(y, f"{tag} y")
+                commands.append(serialize_path(points, path_open=not closed, stroke_width=stroke_width, hollow=hollow))
+        else:
+            points = parse_points(el)
+            for x, y in points:
+                warn_if_off_precise_grid(x, f"{tag} x")
+                warn_if_off_precise_grid(y, f"{tag} y")
+            commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width, hollow=hollow))
 
     body = struct.pack("<H", len(commands)) + b"".join(commands)
     header = struct.pack("<BBhh", DRAW_COMMAND_VERSION, 0, round(width), round(height))
@@ -182,9 +320,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("svg", help="Input SVG file")
     parser.add_argument("-o", "--output", required=True, help="Output .pdc file")
+    parser.add_argument(
+        "--hollow", action="store_true",
+        help="Clear the fill on closed paths too, so every command renders as outline-only "
+             "(see module docstring's Activity note for when this beats the default of "
+             "filling closed paths).",
+    )
     args = parser.parse_args()
 
-    data = convert(args.svg)
+    data = convert(args.svg, hollow=args.hollow)
     with open(args.output, "wb") as f:
         f.write(data)
     print(f"{args.svg} -> {args.output} ({len(data)} bytes)")

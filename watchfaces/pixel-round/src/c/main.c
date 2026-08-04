@@ -1,11 +1,17 @@
 #include <pebble.h>
 
-// 25, not 24 like the other icon slots -- native size of the
-// pebble-dev/iconography weather SVGs (see resources/images/THIRD_PARTY_NOTICES.md),
-// drawn as GDrawCommandImage at their own bounding box rather than scaled.
+// Weather and steps icons are pebble-dev/iconography SVGs converted to PDC
+// and drawn as GDrawCommandImage at their own native bounding box rather
+// than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- 25, not 24
+// like the two still-bitmap icon slots (battery/heart) below. Steps' actual
+// source (Pebble_25x25_Activity.svg) is a non-square 24x17 despite the
+// "25x25" filename, so it renders top-left anchored inside this square with
+// a few px of slack on the right/bottom rather than filling it exactly;
+// confirmed acceptable on-device rather than adding separate width/height
+// constants for one icon.
 #define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
-#define STEPS_ICON_SIZE 24
+#define STEPS_ICON_SIZE 25
 #define BATTERY_ICON_SIZE 24
 #define HEART_ICON_SIZE 24
 #define SAFE_AREA_MARGIN 6
@@ -81,12 +87,12 @@ static GFont s_time_font;
 // loading the exact same font resource; consolidated since Date now renders
 // through the same badge code paths as every other slot.
 static GFont s_badge_font;
-// Weather icons are vector (GDrawCommandImage, loaded from .pdc resources)
-// rather than GBitmap like the other three -- see retint_icons and
-// get_slot_content. Indexed by the same 0-7 code weather.js sends over
-// AppMessage (s_weather_icon_index).
+// Weather and steps icons are vector (GDrawCommandImage, loaded from .pdc
+// resources) rather than GBitmap like the remaining two -- see retint_icons
+// and get_slot_content. s_weather_icon_images is indexed by the same 0-7
+// code weather.js sends over AppMessage (s_weather_icon_index).
 static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
-static GBitmap *s_steps_icon_bitmap;
+static GDrawCommandImage *s_steps_icon_image;
 static GBitmap *s_battery_icon_bitmap;
 static GBitmap *s_battery_icon_charging_bitmap;
 static GBitmap *s_heart_icon_bitmap;
@@ -170,7 +176,7 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   }
 }
 
-// The icon bitmaps (weather/steps/battery/heart) are declared with
+// The remaining icon bitmaps (battery/heart) are declared with
 // memoryFormat "8Bit" in package.json and are hard-alpha-thresholded PNGs
 // (fully opaque or fully transparent, no soft edges -- see CLAUDE.md), so
 // every opaque pixel's GColor8 byte has its top 2 (alpha) bits set
@@ -193,13 +199,20 @@ static void retint_bitmap_to_color(GBitmap *bitmap, GColor color) {
   }
 }
 
-// Weather icons are "stroke-to-fill" outlines -- svg2pdc.py bakes each
-// stroke segment/joint into its own filled quad/circle rather than a
-// runtime PDC stroke (precise-path commands with both fill and stroke set
-// -- see that script's module docstring), so both colors need retinting.
+// Every command gets its stroke retinted, but fill only if svg2pdc.py
+// actually baked one in (closed-path commands; see FILL_COLOR_PLACEHOLDER
+// vs FILL_COLOR_CLEAR in that script). An open path's fill is left at
+// GColorClear on purpose -- Pebble fills an open path by implicitly
+// closing it back to its start point, and stomping that clear fill back
+// to an opaque color here would put a filled wedge across every
+// multi-point open command that isn't in the source art (confirmed
+// against freakified/TimeStylePebble's own HEALTH_STEPS.pdc, which uses
+// the same clear-fill-for-open-paths convention).
 static bool retint_pdc_command(GDrawCommand *command, uint32_t index, void *context) {
   GColor color = *(GColor *)context;
-  gdraw_command_set_fill_color(command, color);
+  if (gdraw_command_get_fill_color(command).a != 0) {
+    gdraw_command_set_fill_color(command, color);
+  }
   gdraw_command_set_stroke_color(command, color);
   return true;
 }
@@ -213,7 +226,7 @@ static void retint_icons(GColor color) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     retint_pdc_to_color(s_weather_icon_images[i], color);
   }
-  retint_bitmap_to_color(s_steps_icon_bitmap, color);
+  retint_pdc_to_color(s_steps_icon_image, color);
   retint_bitmap_to_color(s_battery_icon_bitmap, color);
   retint_bitmap_to_color(s_battery_icon_charging_bitmap, color);
   retint_bitmap_to_color(s_heart_icon_bitmap, color);
@@ -456,7 +469,7 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       }
       break;
     case SLOT_STEPS:
-      icon_out->bitmap = s_steps_icon_bitmap;
+      icon_out->pdc = s_steps_icon_image;
       *icon_size_out = STEPS_ICON_SIZE;
       if (s_steps_count == NO_STEPS_READING) {
         snprintf(text_out, text_len, "--");
@@ -808,7 +821,7 @@ static void main_window_load(Window *window) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     s_weather_icon_images[i] = gdraw_command_image_create_with_resource(weather_resource_ids[i]);
   }
-  s_steps_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
+  s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
   s_heart_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
@@ -824,7 +837,7 @@ static void main_window_unload(Window *window) {
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     gdraw_command_image_destroy(s_weather_icon_images[i]);
   }
-  gbitmap_destroy(s_steps_icon_bitmap);
+  gdraw_command_image_destroy(s_steps_icon_image);
   gbitmap_destroy(s_battery_icon_bitmap);
   gbitmap_destroy(s_battery_icon_charging_bitmap);
   gbitmap_destroy(s_heart_icon_bitmap);

@@ -833,11 +833,11 @@ static void main_window_unload(Window *window) {
 }
 
 static void init() {
-  // Dark preset defaults (see custom-clay.js); overridden once Clay sends
+  // Light preset defaults (see custom-clay.js); overridden once Clay sends
   // real values via inbox_received_callback, same as the other settings.
-  s_color_background = GColorBlack;
-  s_color_text = GColorFromRGB(170, 170, 255);
-  s_color_accent = GColorFromRGB(0, 255, 255);
+  s_color_background = GColorWhite;
+  s_color_text = GColorBlack;
+  s_color_accent = GColorFromRGB(0, 85, 170);
 
   s_main_window = window_create();
   window_set_background_color(s_main_window, s_color_background);

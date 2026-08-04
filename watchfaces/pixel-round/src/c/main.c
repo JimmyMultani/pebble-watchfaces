@@ -194,13 +194,20 @@ static void retint_bitmap_to_color(GBitmap *bitmap, GColor color) {
   }
 }
 
-// Weather icons are "stroke-to-fill" outlines -- svg2pdc.py bakes each
-// stroke segment/joint into its own filled quad/circle rather than a
-// runtime PDC stroke (precise-path commands with both fill and stroke set
-// -- see that script's module docstring), so both colors need retinting.
+// Every command gets its stroke retinted, but fill only if svg2pdc.py
+// actually baked one in (closed-path commands; see FILL_COLOR_PLACEHOLDER
+// vs FILL_COLOR_CLEAR in that script). An open path's fill is left at
+// GColorClear on purpose -- Pebble fills an open path by implicitly
+// closing it back to its start point, and stomping that clear fill back
+// to an opaque color here would put a filled wedge across every
+// multi-point open command that isn't in the source art (confirmed
+// against freakified/TimeStylePebble's own HEALTH_STEPS.pdc, which uses
+// the same clear-fill-for-open-paths convention).
 static bool retint_pdc_command(GDrawCommand *command, uint32_t index, void *context) {
   GColor color = *(GColor *)context;
-  gdraw_command_set_fill_color(command, color);
+  if (gdraw_command_get_fill_color(command).a != 0) {
+    gdraw_command_set_fill_color(command, color);
+  }
   gdraw_command_set_stroke_color(command, color);
   return true;
 }

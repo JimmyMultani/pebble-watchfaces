@@ -64,7 +64,7 @@ Issue #41's icon (icons/25px_Steps.svg) turned out to need one more thing:
 <path> support, straight-line commands only (M/L/H/V/Z -- no curves). It
 also introduced a shape this script hadn't seen yet -- a fill-only closed
 silhouette layered under a stroke-only detail path -- which is why elements
-are now required to carry an explicit stroke (skip_no_stroke) before being
+are now required to carry an explicit stroke (has_stroke) before being
 converted at all. Emitting the fill-only path too would have been
 pointless: retinting sets fill and stroke to the same runtime color (see
 retint_icons() in main.c), so a solid same-colored fill sitting under the
@@ -73,6 +73,27 @@ path's subpaths against the fill path's outline confirmed they already
 retrace the full boundary on their own (each vertex where the outline
 naturally splits into a new open subpath), so the fill path was never
 needed for legibility -- just dropped.
+
+Steps also exposed a fill-color bug that #40's weather icons never
+triggered: every command used to get FILL_COLOR_PLACEHOLDER regardless of
+open/closed. Harmless for weather, since every one of its open commands
+was a plain 2-point <line> -- Pebble fills an open path by implicitly
+closing it back to its start point, and a 2-point path's implicit closure
+just retraces the same line (zero area). Steps' source path splits into
+several open subpaths with 4-8 points each (an artifact of how it was
+authored, not a design choice), so those implicit closures became real
+filled wedges -- ones that happened to tile into something that read as a
+plausible solid silhouette with tread-mark cutouts, but was really just
+gaps where adjacent wedges didn't quite meet. Confirmed by decoding a real
+published watchface's own icon (freakified/TimeStylePebble,
+resources/data/HEALTH_STEPS.pdc): its single closed silhouette command
+uses fill_color=0xff, and its open interior-detail commands use
+fill_color=0x00 (clear) specifically so they DON'T get an implicit-closure
+fill. Fixed the same way here: closed paths keep the opaque fill
+placeholder, open paths get a clear one -- see FILL_COLOR_CLEAR and
+serialize_path. retint_pdc_command (main.c) has to cooperate by leaving an
+already-clear fill alone rather than stomping it back to the theme color
+on every retint.
 """
 
 import argparse
@@ -87,6 +108,7 @@ DRAW_COMMAND_VERSION = 1
 DRAW_COMMAND_TYPE_PRECISE_PATH = 3
 
 FILL_COLOR_PLACEHOLDER = 0xC0  # full-alpha black; overwritten at runtime
+FILL_COLOR_CLEAR = 0x00  # fully transparent; skipped by retint_pdc_command, not overwritten
 STROKE_COLOR_PLACEHOLDER = 0xC0  # same -- overwritten at runtime
 
 
@@ -214,13 +236,20 @@ def has_stroke(el):
 
 
 def serialize_path(points, path_open, stroke_width):
+    # Only a closed path has a real fill region -- filling an open path
+    # means Pebble implicitly closes it back to its start point first, so
+    # a multi-point open path (more than a straight there-and-back 2-point
+    # line) would get a filled wedge that isn't in the source art. Clear
+    # fill for open paths, matching freakified/TimeStylePebble's own
+    # HEALTH_STEPS.pdc (see module docstring).
+    fill_color = FILL_COLOR_CLEAR if path_open else FILL_COLOR_PLACEHOLDER
     body = struct.pack(
         "<BBBBBBB",
         DRAW_COMMAND_TYPE_PRECISE_PATH,
         0,  # flags
         STROKE_COLOR_PLACEHOLDER,
         stroke_width,
-        FILL_COLOR_PLACEHOLDER,
+        fill_color,
         1 if path_open else 0,
         0,  # unused byte in path command
     )

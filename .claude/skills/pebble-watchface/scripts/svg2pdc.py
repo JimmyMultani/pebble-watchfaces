@@ -94,6 +94,21 @@ placeholder, open paths get a clear one -- see FILL_COLOR_CLEAR and
 serialize_path. retint_pdc_command (main.c) has to cooperate by leaving an
 already-clear fill alone rather than stomping it back to the theme color
 on every retint.
+
+Steps ultimately shipped from a different source than the one described
+above, though: icons/25px_Steps.svg's shoe silhouette read fine as pure
+line art, but pebbleos/Pebble_25x25_Activity.svg's trend-graph glyph
+looked better once actually compared side by side in the emulator. Its
+outer boundary (unlike Steps') is one real closed <polygon> with both
+fill and stroke -- exactly the shape the fill-color fix above was written
+to render *correctly* (solid, matching HEALTH_STEPS.pdc's own closed
+command), but "correct" here still wasn't the wanted look: a large solid
+same-colored silhouette swallows its own outline and every interior
+accent line, the same swallowing problem the fix above solved for
+Steps' open subpaths, just for a closed one this time. --hollow (see
+main()) is the general escape hatch: force every command's fill clear
+regardless of open/closed, for icons where "outline everything" beats
+"fill what's technically fillable."
 """
 
 import argparse
@@ -235,14 +250,15 @@ def has_stroke(el):
     return stroke is not None and stroke.lower() != "none"
 
 
-def serialize_path(points, path_open, stroke_width):
+def serialize_path(points, path_open, stroke_width, hollow=False):
     # Only a closed path has a real fill region -- filling an open path
     # means Pebble implicitly closes it back to its start point first, so
     # a multi-point open path (more than a straight there-and-back 2-point
     # line) would get a filled wedge that isn't in the source art. Clear
     # fill for open paths, matching freakified/TimeStylePebble's own
-    # HEALTH_STEPS.pdc (see module docstring).
-    fill_color = FILL_COLOR_CLEAR if path_open else FILL_COLOR_PLACEHOLDER
+    # HEALTH_STEPS.pdc (see module docstring). hollow overrides this for
+    # closed paths too -- see module docstring's Activity/--hollow note.
+    fill_color = FILL_COLOR_CLEAR if (path_open or hollow) else FILL_COLOR_PLACEHOLDER
     body = struct.pack(
         "<BBBBBBB",
         DRAW_COMMAND_TYPE_PRECISE_PATH,
@@ -259,7 +275,7 @@ def serialize_path(points, path_open, stroke_width):
     return body
 
 
-def convert(svg_path):
+def convert(svg_path, hollow=False):
     root = ET.parse(svg_path).getroot()
     width, height = get_viewbox_size(root)
 
@@ -286,13 +302,13 @@ def convert(svg_path):
                 for x, y in points:
                     warn_if_off_precise_grid(x, f"{tag} x")
                     warn_if_off_precise_grid(y, f"{tag} y")
-                commands.append(serialize_path(points, path_open=not closed, stroke_width=stroke_width))
+                commands.append(serialize_path(points, path_open=not closed, stroke_width=stroke_width, hollow=hollow))
         else:
             points = parse_points(el)
             for x, y in points:
                 warn_if_off_precise_grid(x, f"{tag} x")
                 warn_if_off_precise_grid(y, f"{tag} y")
-            commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width))
+            commands.append(serialize_path(points, path_open=(tag != "polygon"), stroke_width=stroke_width, hollow=hollow))
 
     body = struct.pack("<H", len(commands)) + b"".join(commands)
     header = struct.pack("<BBhh", DRAW_COMMAND_VERSION, 0, round(width), round(height))
@@ -304,9 +320,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("svg", help="Input SVG file")
     parser.add_argument("-o", "--output", required=True, help="Output .pdc file")
+    parser.add_argument(
+        "--hollow", action="store_true",
+        help="Clear the fill on closed paths too, so every command renders as outline-only "
+             "(see module docstring's Activity note for when this beats the default of "
+             "filling closed paths).",
+    )
     args = parser.parse_args()
 
-    data = convert(args.svg)
+    data = convert(args.svg, hollow=args.hollow)
     with open(args.output, "wb") as f:
         f.write(data)
     print(f"{args.svg} -> {args.output} ({len(data)} bytes)")

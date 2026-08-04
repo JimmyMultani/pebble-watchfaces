@@ -1,9 +1,14 @@
 #include <pebble.h>
 
-// 25, not 24 like the two still-bitmap icon slots (battery/heart) -- native
-// size of the pebble-dev/iconography SVGs (see
-// resources/images/THIRD_PARTY_NOTICES.md), drawn as GDrawCommandImage at
-// their own bounding box rather than scaled.
+// Weather and steps icons are pebble-dev/iconography SVGs converted to PDC
+// and drawn as GDrawCommandImage at their own native bounding box rather
+// than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- 25, not 24
+// like the two still-bitmap icon slots (battery/heart) below. Steps' actual
+// source (Pebble_25x25_Activity.svg) is a non-square 24x17 despite the
+// "25x25" filename, so it renders top-left anchored inside this square with
+// a few px of slack on the right/bottom rather than filling it exactly;
+// confirmed acceptable on-device rather than adding separate width/height
+// constants for one icon.
 #define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 25

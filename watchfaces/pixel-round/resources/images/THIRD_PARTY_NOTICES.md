@@ -15,11 +15,13 @@ runtime to the watchface's theme text color (see `retint_icons()` in
 ## Steps icon (`steps-icon.pdc`)
 
 Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)
-(`icons/25px_Steps.svg`), licensed under the
+(`pebbleos/Pebble_25x25_Activity.svg`), licensed under the
 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
-Converted the same way as the weather icons above, with one addition:
-`svg2pdc.py` now also supports `<path>` elements (straight-line commands
-only). Only the source SVG's stroke-only detail path was converted — its
-separate fill-only silhouette path was dropped as redundant (see the
-script's module docstring for why).
+Converted the same way as the weather icons above, with two additions to
+`svg2pdc.py`: `<path>` element support (straight-line commands only), and
+`--hollow`, which clears the fill on closed paths too instead of just open
+ones, so this icon's outer boundary renders as an outline instead of a
+solid same-colored silhouette that would otherwise swallow its own
+interior detail lines (see the script's module docstring for the full
+reasoning).

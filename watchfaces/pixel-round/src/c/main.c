@@ -13,6 +13,10 @@
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 25
 #define BATTERY_ICON_SIZE 24
+// pebble-dev/iconography's battery status-bar glyphs only come in fixed 5/10/
+// 20/.../100 breakpoints (no per-percent set) -- see
+// resources/images/THIRD_PARTY_NOTICES.md and battery_icon_level_index.
+#define BATTERY_ICON_LEVEL_COUNT 11
 #define HEART_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
@@ -107,8 +111,10 @@ static GFont s_badge_font;
 static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GDrawCommandImage *s_steps_icon_image;
 static GDrawCommandImage *s_heart_icon_image;
-static GBitmap *s_battery_icon_bitmap;
-static GBitmap *s_battery_icon_charging_bitmap;
+// Indexed by battery_icon_level_index(s_battery_percent), not directly by
+// percent -- see BATTERY_ICON_LEVELS.
+static GBitmap *s_battery_icon_bitmaps[BATTERY_ICON_LEVEL_COUNT];
+static GBitmap *s_battery_icon_charging_bitmaps[BATTERY_ICON_LEVEL_COUNT];
 
 static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
@@ -259,8 +265,29 @@ static void retint_icons(GColor background, GColor text) {
   }
   retint_pdc_to_colors(s_steps_icon_image, background, text);
   retint_pdc_to_colors(s_heart_icon_image, background, text);
-  retint_bitmap_to_color(s_battery_icon_bitmap, text);
-  retint_bitmap_to_color(s_battery_icon_charging_bitmap, text);
+  for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
+    retint_bitmap_to_color(s_battery_icon_bitmaps[i], text);
+    retint_bitmap_to_color(s_battery_icon_charging_bitmaps[i], text);
+  }
+}
+
+// Ascending thresholds matching the pebble-dev/iconography asset breakpoints
+// (battery_5_percent.png ... battery_100_percent.png) -- order must match
+// the resource id arrays in main_window_load.
+static const uint8_t BATTERY_ICON_LEVELS[BATTERY_ICON_LEVEL_COUNT] = {
+  5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100,
+};
+
+// Picks the smallest available icon level >= the real percent (e.g. 47%
+// shows the 50% icon) so the icon never overstates charge remaining -- the
+// exact number is already shown alongside it (see get_slot_content).
+static int battery_icon_level_index(uint8_t percent) {
+  for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
+    if (percent <= BATTERY_ICON_LEVELS[i]) {
+      return i;
+    }
+  }
+  return BATTERY_ICON_LEVEL_COUNT - 1;
 }
 
 // The bottom edge of the minute row -- the anchor a ROW_POSITION_BOTTOM wide
@@ -519,8 +546,11 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
         snprintf(text_out, text_len, "%d", (int)s_steps_count);
       }
       break;
-    case SLOT_BATTERY:
-      icon_out->bitmap = s_battery_charging ? s_battery_icon_charging_bitmap : s_battery_icon_bitmap;
+    case SLOT_BATTERY: {
+      int level_index = battery_icon_level_index(s_battery_percent);
+      icon_out->bitmap = s_battery_charging
+        ? s_battery_icon_charging_bitmaps[level_index]
+        : s_battery_icon_bitmaps[level_index];
       *icon_size_out = BATTERY_ICON_SIZE;
       // Bare number, no "%" -- the stock font's "%" glyph has two tiny
       // isolated dot marks that alias into a checkerboard at any point
@@ -528,6 +558,7 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       // already makes the value's meaning clear without the symbol.
       snprintf(text_out, text_len, "%d", s_battery_percent);
       break;
+    }
     case SLOT_WEATHER:
       format_weather_text(text_out, text_len);
       icon_out->pdc = s_weather_icon_images[s_weather_icon_index];
@@ -862,8 +893,38 @@ static void main_window_load(Window *window) {
   }
   s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_heart_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
-  s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
-  s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
+
+  // Order must match BATTERY_ICON_LEVELS.
+  uint32_t battery_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
+    RESOURCE_ID_IMAGE_BATTERY_ICON_5,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_10,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_20,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_30,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_40,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_50,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_60,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_70,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_80,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_90,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_100,
+  };
+  uint32_t battery_charging_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_5,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_10,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_20,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_30,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_40,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_50,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_60,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_70,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_80,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_90,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_100,
+  };
+  for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
+    s_battery_icon_bitmaps[i] = gbitmap_create_with_resource(battery_resource_ids[i]);
+    s_battery_icon_charging_bitmaps[i] = gbitmap_create_with_resource(battery_charging_resource_ids[i]);
+  }
   retint_icons(s_color_background, s_color_text);
 
   s_canvas_layer = layer_create(bounds);
@@ -878,8 +939,10 @@ static void main_window_unload(Window *window) {
   }
   gdraw_command_image_destroy(s_steps_icon_image);
   gdraw_command_image_destroy(s_heart_icon_image);
-  gbitmap_destroy(s_battery_icon_bitmap);
-  gbitmap_destroy(s_battery_icon_charging_bitmap);
+  for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
+    gbitmap_destroy(s_battery_icon_bitmaps[i]);
+    gbitmap_destroy(s_battery_icon_charging_bitmaps[i]);
+  }
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_badge_font);
 }

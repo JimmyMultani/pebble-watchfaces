@@ -55,7 +55,9 @@
           "file": "fonts/PixelRound.ttf",
           "pixelHeight": 70,
           "characterRegex": "[0-9]",
-          "targetPlatforms": ["gabbro"]
+          "targetPlatforms": [
+            "gabbro"
+          ]
         },
         {
           "type": "font",
@@ -110,14 +112,134 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON",
-          "file": "images/battery-icon.png",
+          "name": "IMAGE_BATTERY_ICON_5",
+          "file": "images/battery-icon-5.png",
           "memoryFormat": "8Bit"
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_CHARGING",
-          "file": "images/battery-icon-charging.png",
+          "name": "IMAGE_BATTERY_ICON_10",
+          "file": "images/battery-icon-10.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_20",
+          "file": "images/battery-icon-20.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_30",
+          "file": "images/battery-icon-30.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_40",
+          "file": "images/battery-icon-40.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_50",
+          "file": "images/battery-icon-50.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_60",
+          "file": "images/battery-icon-60.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_70",
+          "file": "images/battery-icon-70.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_80",
+          "file": "images/battery-icon-80.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_90",
+          "file": "images/battery-icon-90.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_100",
+          "file": "images/battery-icon-100.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_5",
+          "file": "images/battery-icon-charging-5.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_10",
+          "file": "images/battery-icon-charging-10.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_20",
+          "file": "images/battery-icon-charging-20.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_30",
+          "file": "images/battery-icon-charging-30.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_40",
+          "file": "images/battery-icon-charging-40.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_50",
+          "file": "images/battery-icon-charging-50.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_60",
+          "file": "images/battery-icon-charging-60.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_70",
+          "file": "images/battery-icon-charging-70.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_80",
+          "file": "images/battery-icon-charging-80.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_90",
+          "file": "images/battery-icon-charging-90.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_CHARGING_100",
+          "file": "images/battery-icon-charging-100.png",
           "memoryFormat": "8Bit"
         },
         {

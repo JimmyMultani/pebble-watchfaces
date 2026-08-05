@@ -1,19 +1,19 @@
 #include <pebble.h>
 
-// Weather and steps icons are pebble-dev/iconography SVGs converted to PDC
-// and drawn as GDrawCommandImage at their own native bounding box rather
-// than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- 25, not 24
-// like the two still-bitmap icon slots (battery/heart) below. Steps' actual
-// source (Pebble_25x25_Activity.svg) is a non-square 24x17 despite the
-// "25x25" filename, so it renders top-left anchored inside this square with
-// a few px of slack on the right/bottom rather than filling it exactly;
-// confirmed acceptable on-device rather than adding separate width/height
-// constants for one icon.
+// Weather, steps, and heart icons are pebble-dev/iconography SVGs converted
+// to PDC and drawn as GDrawCommandImage at their own native bounding box
+// rather than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- 25,
+// not 24 like the one remaining still-bitmap icon slot (battery) below.
+// Steps' actual source (Pebble_25x25_Activity.svg) is a non-square 24x17
+// despite the "25x25" filename, so it renders top-left anchored inside this
+// square with a few px of slack on the right/bottom rather than filling it
+// exactly; confirmed acceptable on-device rather than adding separate
+// width/height constants for one icon.
 #define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 25
 #define BATTERY_ICON_SIZE 24
-#define HEART_ICON_SIZE 24
+#define HEART_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
@@ -100,15 +100,15 @@ static GFont s_time_font;
 // loading the exact same font resource; consolidated since Date now renders
 // through the same badge code paths as every other slot.
 static GFont s_badge_font;
-// Weather and steps icons are vector (GDrawCommandImage, loaded from .pdc
-// resources) rather than GBitmap like the remaining two -- see retint_icons
-// and get_slot_content. s_weather_icon_images is indexed by the same 0-7
-// code weather.js sends over AppMessage (s_weather_icon_index).
+// Weather, steps, and heart icons are vector (GDrawCommandImage, loaded from
+// .pdc resources) rather than GBitmap like the remaining one -- see
+// retint_icons and get_slot_content. s_weather_icon_images is indexed by the
+// same 0-7 code weather.js sends over AppMessage (s_weather_icon_index).
 static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GDrawCommandImage *s_steps_icon_image;
+static GDrawCommandImage *s_heart_icon_image;
 static GBitmap *s_battery_icon_bitmap;
 static GBitmap *s_battery_icon_charging_bitmap;
-static GBitmap *s_heart_icon_bitmap;
 
 static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
@@ -163,10 +163,10 @@ static SafeArea safe_area_for(GRect bounds) {
 // Drawing helpers
 // ============================================================================
 
-// A slot's icon is either a GBitmap (steps/battery/heart) or a
-// GDrawCommandImage (weather -- see s_weather_icon_images). Exactly one of
-// the two pointers is non-NULL; draw_icon_in_rect dispatches on that rather
-// than carrying a separate enum tag.
+// A slot's icon is either a GBitmap (battery) or a GDrawCommandImage
+// (weather/steps/heart -- see s_weather_icon_images). Exactly one of the two
+// pointers is non-NULL; draw_icon_in_rect dispatches on that rather than
+// carrying a separate enum tag.
 typedef struct {
   GBitmap *bitmap;
   GDrawCommandImage *pdc;
@@ -189,7 +189,7 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   }
 }
 
-// The remaining icon bitmaps (battery/heart) are declared with
+// The remaining icon bitmaps (battery) are declared with
 // memoryFormat "8Bit" in package.json and are hard-alpha-thresholded PNGs
 // (fully opaque or fully transparent, no soft edges -- see CLAUDE.md), so
 // every opaque pixel's GColor8 byte has its top 2 (alpha) bits set
@@ -258,9 +258,9 @@ static void retint_icons(GColor background, GColor text) {
     retint_pdc_to_colors(s_weather_icon_images[i], background, text);
   }
   retint_pdc_to_colors(s_steps_icon_image, background, text);
+  retint_pdc_to_colors(s_heart_icon_image, background, text);
   retint_bitmap_to_color(s_battery_icon_bitmap, text);
   retint_bitmap_to_color(s_battery_icon_charging_bitmap, text);
-  retint_bitmap_to_color(s_heart_icon_bitmap, text);
 }
 
 // The bottom edge of the minute row -- the anchor a ROW_POSITION_BOTTOM wide
@@ -491,7 +491,7 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
   *icon_out = (Icon){0};
   switch (type) {
     case SLOT_HEART:
-      icon_out->bitmap = s_heart_icon_bitmap;
+      icon_out->pdc = s_heart_icon_image;
       *icon_size_out = HEART_ICON_SIZE;
       if (s_heart_rate_bpm == NO_HEART_RATE_READING) {
         snprintf(text_out, text_len, "--");
@@ -861,9 +861,9 @@ static void main_window_load(Window *window) {
     s_weather_icon_images[i] = gdraw_command_image_create_with_resource(weather_resource_ids[i]);
   }
   s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
+  s_heart_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
   s_battery_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON);
   s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
-  s_heart_icon_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
   retint_icons(s_color_background, s_color_text);
 
   s_canvas_layer = layer_create(bounds);
@@ -877,9 +877,9 @@ static void main_window_unload(Window *window) {
     gdraw_command_image_destroy(s_weather_icon_images[i]);
   }
   gdraw_command_image_destroy(s_steps_icon_image);
+  gdraw_command_image_destroy(s_heart_icon_image);
   gbitmap_destroy(s_battery_icon_bitmap);
   gbitmap_destroy(s_battery_icon_charging_bitmap);
-  gbitmap_destroy(s_heart_icon_bitmap);
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_badge_font);
 }

@@ -27,3 +27,18 @@ ones, so this icon's outer boundary renders as an outline instead of a
 solid same-colored silhouette that would otherwise swallow its own
 interior detail lines (see the script's module docstring for the full
 reasoning).
+
+## Heart-rate icon (`heart-icon.pdc`)
+
+Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)
+(`icons/25px_Heart.svg` — a different source family than the weather/steps
+icons above, still under the same repo and
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)).
+
+Converted the same way as the weather icons above; no `--hollow` needed
+here. The source's fill-only white heart silhouette (no stroke) is dropped
+by `svg2pdc.py`'s existing `has_stroke` requirement, same as it drops
+Steps' fill-only layer — the remaining stroked `<path>` already splits into
+a closed outline subpath and an open interior "pulse" subpath, giving the
+same closed-fill/open-clear split the weather icons rely on without any
+extra flag.

@@ -121,10 +121,9 @@
           "memoryFormat": "8Bit"
         },
         {
-          "type": "bitmap",
+          "type": "raw",
           "name": "IMAGE_HEART_ICON",
-          "file": "images/heart-icon.png",
-          "memoryFormat": "8Bit"
+          "file": "images/heart-icon.pdc"
         }
       ]
     }

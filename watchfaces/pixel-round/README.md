@@ -213,9 +213,26 @@ resources/images/steps-icon.png     Steps complication footprint icon
 resources/images/battery-icon.png   Battery complication icon
 resources/images/battery-icon-charging.png  Battery complication icon (charging state)
 resources/images/heart-icon.png     Heart rate complication icon
+resources/images/THIRD_PARTY_NOTICES.md  Per-icon provenance/license notes
 package.json                   Project metadata (UUID, platforms, resources, messageKeys)
 wscript                        Build rules — usually no need to edit
 ```
+
+## Credits
+
+**Design inspiration:** the overall look — dot-matrix digits, corner-bracket
+complication badges — is inspired by [m8face](https://play.google.com/store/apps/details?id=dev.rdnt.m8face)
+by rdnt.
+
+**Icons:** the weather, steps, and heart-rate icons are converted from
+[pebble-dev/iconography](https://github.com/pebble-dev/iconography) SVGs
+(Apache License 2.0); the battery icons are original hand-drawn artwork. See
+[resources/images/THIRD_PARTY_NOTICES.md](resources/images/THIRD_PARTY_NOTICES.md)
+for the full per-icon breakdown.
+
+**Font:** `PixelRound.ttf` is an original font built from scratch for this
+watchface — see "PixelRound.ttf: a purpose-built font, not a patched stock
+one" above.
 
 ## Documentation
 

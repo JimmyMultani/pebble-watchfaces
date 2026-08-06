@@ -2,8 +2,9 @@
 
 // Weather, steps, and heart icons are pebble-dev/iconography SVGs converted
 // to PDC and drawn as GDrawCommandImage at their own native bounding box
-// rather than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- 25,
-// not 24 like the one remaining still-bitmap icon slot (battery) below.
+// rather than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- the
+// remaining still-bitmap icon slot (battery, below) happens to share the
+// same 25x25 size, but for an unrelated reason (its own hand-drawn shell).
 // Steps' actual source (Pebble_25x25_Activity.svg) is a non-square 24x17
 // despite the "25x25" filename, so it renders top-left anchored inside this
 // square with a few px of slack on the right/bottom rather than filling it
@@ -12,16 +13,14 @@
 #define WEATHER_ICON_SIZE 25
 #define WEATHER_ICON_COUNT 8
 #define STEPS_ICON_SIZE 25
-#define BATTERY_ICON_SIZE 24
-// pebble-dev/iconography's battery status-bar glyphs only come in fixed 5/10/
-// 20/.../100 breakpoints (no per-percent set) -- see
-// resources/images/THIRD_PARTY_NOTICES.md and battery_icon_level_index.
-#define BATTERY_ICON_LEVEL_COUNT 11
-// The charging icon is a separate, hand-drawn 25x25 asset (not from the
-// per-level pebble-dev/iconography set -- see THIRD_PARTY_NOTICES.md), one
-// px taller/wider than BATTERY_ICON_SIZE since its bolt intentionally
-// overhangs the shell above and below.
-#define BATTERY_ICON_CHARGING_SIZE 25
+// Hand-drawn, all sharing one 25x25 shell shape (originally traced from the
+// charging icon's own battery body) -- see THIRD_PARTY_NOTICES.md and
+// battery_icon_level_index. Plain and charging used to be sized separately
+// (24x24 vs 25x25, a leftover from when the plain icons were a differently-
+// shaped pebble-dev/iconography set) -- now the same size since they share
+// one shell.
+#define BATTERY_ICON_SIZE 25
+#define BATTERY_ICON_LEVEL_COUNT 5
 #define HEART_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
@@ -277,11 +276,11 @@ static void retint_icons(GColor background, GColor text) {
   retint_bitmap_to_color(s_battery_icon_charging_bitmap, text);
 }
 
-// Ascending thresholds matching the pebble-dev/iconography asset breakpoints
-// (battery_5_percent.png ... battery_100_percent.png) -- order must match
-// the resource id arrays in main_window_load.
+// Ascending thresholds matching the battery-icon-*.png assets -- order must
+// match the resource id array in main_window_load. 10% doubles as "low
+// battery" (see resources/images/THIRD_PARTY_NOTICES.md).
 static const uint8_t BATTERY_ICON_LEVELS[BATTERY_ICON_LEVEL_COUNT] = {
-  5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100,
+  10, 25, 50, 75, 100,
 };
 
 // Picks the smallest available icon level >= the real percent (e.g. 47%
@@ -552,22 +551,20 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
         snprintf(text_out, text_len, "%d", (int)s_steps_count);
       }
       break;
-    case SLOT_BATTERY: {
+    case SLOT_BATTERY:
       if (s_battery_charging) {
         icon_out->bitmap = s_battery_icon_charging_bitmap;
-        *icon_size_out = BATTERY_ICON_CHARGING_SIZE;
       } else {
         int level_index = battery_icon_level_index(s_battery_percent);
         icon_out->bitmap = s_battery_icon_bitmaps[level_index];
-        *icon_size_out = BATTERY_ICON_SIZE;
       }
+      *icon_size_out = BATTERY_ICON_SIZE;
       // Bare number, no "%" -- the stock font's "%" glyph has two tiny
       // isolated dot marks that alias into a checkerboard at any point
       // size we use (not just 24px, as first assumed); the battery icon
       // already makes the value's meaning clear without the symbol.
       snprintf(text_out, text_len, "%d", s_battery_percent);
       break;
-    }
     case SLOT_WEATHER:
       format_weather_text(text_out, text_len);
       icon_out->pdc = s_weather_icon_images[s_weather_icon_index];
@@ -905,16 +902,10 @@ static void main_window_load(Window *window) {
 
   // Order must match BATTERY_ICON_LEVELS.
   uint32_t battery_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
-    RESOURCE_ID_IMAGE_BATTERY_ICON_5,
     RESOURCE_ID_IMAGE_BATTERY_ICON_10,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_20,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_30,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_40,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_25,
     RESOURCE_ID_IMAGE_BATTERY_ICON_50,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_60,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_70,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_80,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_90,
+    RESOURCE_ID_IMAGE_BATTERY_ICON_75,
     RESOURCE_ID_IMAGE_BATTERY_ICON_100,
   };
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {

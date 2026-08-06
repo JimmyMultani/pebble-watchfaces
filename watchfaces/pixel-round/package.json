@@ -112,32 +112,14 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_5",
-          "file": "images/battery-icon-5.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
           "name": "IMAGE_BATTERY_ICON_10",
           "file": "images/battery-icon-10.png",
           "memoryFormat": "8Bit"
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_20",
-          "file": "images/battery-icon-20.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_30",
-          "file": "images/battery-icon-30.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_40",
-          "file": "images/battery-icon-40.png",
+          "name": "IMAGE_BATTERY_ICON_25",
+          "file": "images/battery-icon-25.png",
           "memoryFormat": "8Bit"
         },
         {
@@ -148,26 +130,8 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_60",
-          "file": "images/battery-icon-60.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_70",
-          "file": "images/battery-icon-70.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_80",
-          "file": "images/battery-icon-80.png",
-          "memoryFormat": "8Bit"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON_90",
-          "file": "images/battery-icon-90.png",
+          "name": "IMAGE_BATTERY_ICON_75",
+          "file": "images/battery-icon-75.png",
           "memoryFormat": "8Bit"
         },
         {

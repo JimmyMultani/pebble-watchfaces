@@ -42,3 +42,27 @@ Steps' fill-only layer — the remaining stroked `<path>` already splits into
 a closed outline subpath and an open interior "pulse" subpath, giving the
 same closed-fill/open-clear split the weather icons rely on without any
 extra flag.
+
+## Battery icons (`battery-icon-*.png`)
+
+Original artwork, hand-drawn pixel-by-pixel (not derived from
+pebble-dev/iconography or any other third-party source) using a 25x25 grid
+editor built for this purpose. Two earlier attempts were tried and dropped
+first: an 11-level plain set converted from pebble-dev/iconography's tiny
+status-bar glyphs, and a procedurally-generated charging bolt (inset-polygon
+and erode-and-subtract constructions) that repeatedly produced a broken or
+illegibly thin outline at this pixel budget. Hand-drawing both the shell and
+the bolt directly was more reliable than either.
+
+`pixel-round` now shows one of 6 fixed icons per battery-slot render:
+5 plain levels (10/25/50/75/100%, picked via `battery_icon_level_index()` in
+`src/c/main.c` — 10% doubles as "low battery", reading as a hollow rectangle
+rather than a proportional sliver) plus one charging icon, independent of
+charge level (the exact percent is always shown as text alongside the icon,
+same as every other slot). All 6 share one 25x25 shell shape — the plain
+icons' shell (border weight, corner taper, right-side nub) was traced
+directly from the hand-drawn charging icon's own battery body, with the
+gap where the bolt passes through the border bridged closed, so the whole
+family reads as one consistent design rather than two mismatched ones.
+Retinted at runtime via `retint_bitmap_to_color()`, not the weather/steps/
+heart PDC path, since these stay `GBitmap` raster resources.

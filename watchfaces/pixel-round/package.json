@@ -55,7 +55,9 @@
           "file": "fonts/PixelRound.ttf",
           "pixelHeight": 70,
           "characterRegex": "[0-9]",
-          "targetPlatforms": ["gabbro"]
+          "targetPlatforms": [
+            "gabbro"
+          ]
         },
         {
           "type": "font",
@@ -110,8 +112,32 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_BATTERY_ICON",
-          "file": "images/battery-icon.png",
+          "name": "IMAGE_BATTERY_ICON_10",
+          "file": "images/battery-icon-10.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_25",
+          "file": "images/battery-icon-25.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_50",
+          "file": "images/battery-icon-50.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_75",
+          "file": "images/battery-icon-75.png",
+          "memoryFormat": "8Bit"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BATTERY_ICON_100",
+          "file": "images/battery-icon-100.png",
           "memoryFormat": "8Bit"
         },
         {

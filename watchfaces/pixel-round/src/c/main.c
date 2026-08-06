@@ -17,6 +17,11 @@
 // 20/.../100 breakpoints (no per-percent set) -- see
 // resources/images/THIRD_PARTY_NOTICES.md and battery_icon_level_index.
 #define BATTERY_ICON_LEVEL_COUNT 11
+// The charging icon is a separate, hand-drawn 25x25 asset (not from the
+// per-level pebble-dev/iconography set -- see THIRD_PARTY_NOTICES.md), one
+// px taller/wider than BATTERY_ICON_SIZE since its bolt intentionally
+// overhangs the shell above and below.
+#define BATTERY_ICON_CHARGING_SIZE 25
 #define HEART_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
@@ -112,9 +117,10 @@ static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GDrawCommandImage *s_steps_icon_image;
 static GDrawCommandImage *s_heart_icon_image;
 // Indexed by battery_icon_level_index(s_battery_percent), not directly by
-// percent -- see BATTERY_ICON_LEVELS.
+// percent -- see BATTERY_ICON_LEVELS. Charging has no per-level set of its
+// own (single hand-drawn icon, same regardless of percent).
 static GBitmap *s_battery_icon_bitmaps[BATTERY_ICON_LEVEL_COUNT];
-static GBitmap *s_battery_icon_charging_bitmaps[BATTERY_ICON_LEVEL_COUNT];
+static GBitmap *s_battery_icon_charging_bitmap;
 
 static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
@@ -267,8 +273,8 @@ static void retint_icons(GColor background, GColor text) {
   retint_pdc_to_colors(s_heart_icon_image, background, text);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     retint_bitmap_to_color(s_battery_icon_bitmaps[i], text);
-    retint_bitmap_to_color(s_battery_icon_charging_bitmaps[i], text);
   }
+  retint_bitmap_to_color(s_battery_icon_charging_bitmap, text);
 }
 
 // Ascending thresholds matching the pebble-dev/iconography asset breakpoints
@@ -547,11 +553,14 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       }
       break;
     case SLOT_BATTERY: {
-      int level_index = battery_icon_level_index(s_battery_percent);
-      icon_out->bitmap = s_battery_charging
-        ? s_battery_icon_charging_bitmaps[level_index]
-        : s_battery_icon_bitmaps[level_index];
-      *icon_size_out = BATTERY_ICON_SIZE;
+      if (s_battery_charging) {
+        icon_out->bitmap = s_battery_icon_charging_bitmap;
+        *icon_size_out = BATTERY_ICON_CHARGING_SIZE;
+      } else {
+        int level_index = battery_icon_level_index(s_battery_percent);
+        icon_out->bitmap = s_battery_icon_bitmaps[level_index];
+        *icon_size_out = BATTERY_ICON_SIZE;
+      }
       // Bare number, no "%" -- the stock font's "%" glyph has two tiny
       // isolated dot marks that alias into a checkerboard at any point
       // size we use (not just 24px, as first assumed); the battery icon
@@ -908,23 +917,10 @@ static void main_window_load(Window *window) {
     RESOURCE_ID_IMAGE_BATTERY_ICON_90,
     RESOURCE_ID_IMAGE_BATTERY_ICON_100,
   };
-  uint32_t battery_charging_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_5,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_10,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_20,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_30,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_40,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_50,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_60,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_70,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_80,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_90,
-    RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING_100,
-  };
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     s_battery_icon_bitmaps[i] = gbitmap_create_with_resource(battery_resource_ids[i]);
-    s_battery_icon_charging_bitmaps[i] = gbitmap_create_with_resource(battery_charging_resource_ids[i]);
   }
+  s_battery_icon_charging_bitmap = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BATTERY_ICON_CHARGING);
   retint_icons(s_color_background, s_color_text);
 
   s_canvas_layer = layer_create(bounds);
@@ -941,8 +937,8 @@ static void main_window_unload(Window *window) {
   gdraw_command_image_destroy(s_heart_icon_image);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     gbitmap_destroy(s_battery_icon_bitmaps[i]);
-    gbitmap_destroy(s_battery_icon_charging_bitmaps[i]);
   }
+  gbitmap_destroy(s_battery_icon_charging_bitmap);
   fonts_unload_custom_font(s_time_font);
   fonts_unload_custom_font(s_badge_font);
 }

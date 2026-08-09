@@ -110,6 +110,21 @@ module.exports = [
     items: [
       {
         type: 'heading',
+        defaultValue: 'Animations',
+      },
+      {
+        type: 'toggle',
+        messageKey: 'animationsEnabled',
+        label: 'Enable animations',
+        defaultValue: true,
+      },
+    ],
+  },
+  {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
         defaultValue: 'Weather',
       },
       {

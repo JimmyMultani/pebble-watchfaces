@@ -1,4 +1,5 @@
 #include <pebble.h>
+#include <stdlib.h>
 
 // Weather, steps, and heart icons are pebble-dev/iconography SVGs converted
 // to PDC and drawn as GDrawCommandImage at their own native bounding box
@@ -42,6 +43,29 @@
 #define TIME_ROW_HEIGHT 56
 #endif
 #define TIME_ROW_GAP 8
+// Minute (and, on the hour, hour) row "glitches" -- jitter, an occasional
+// two-color offset double-draw, an occasional dropout, plus an independent
+// scanline tear -- for a few redraws before settling on the correct value
+// every tick. graphics_draw_text has no API for manipulating individual
+// glyph pixels, so every effect here operates on the whole 2-character
+// string at once rather than per-row; the browser mockup that prototyped
+// this used its own bitmap glyphs specifically because that gave it
+// per-row access this font/API pair doesn't have (see the pixel-round
+// gotcha docs on graphics_draw_text's other limits with this font).
+//
+// TIME_ANIM_STEP_COUNT counts timer *firings*, not total rendered frames --
+// the very first glitchy frame piggybacks on tick_handler's own
+// already-mandatory redraw for free (see start_time_animation), so 4
+// firings buys 5 rendered frames (4 glitchy + the final clean settle) at
+// the same real per-tick timer cost as the plain slide-down this replaced.
+#define TIME_ANIM_STEP_COUNT 4
+#define TIME_ANIM_INTERVAL_MS 55
+#define GLITCH_JITTER_MAX_X 4
+#define GLITCH_JITTER_MAX_Y 3
+#define GLITCH_SPLIT_OFFSET 3
+#define GLITCH_TEAR_HEIGHT_MIN 2
+#define GLITCH_TEAR_HEIGHT_MAX 5
+#define GLITCH_TEAR_CHANCE_PERCENT 40
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -144,6 +168,17 @@ static int32_t s_steps_count = NO_STEPS_READING;
 static int32_t s_heart_rate_bpm = NO_HEART_RATE_READING;
 static uint8_t s_battery_percent = 100;
 static bool s_battery_charging = false;
+// -1 = at rest (draw_time draws normally); 0..TIME_ANIM_STEP_COUNT-1 = mid-
+// glitch; reset to -1 the instant the settle frame (step ==
+// TIME_ANIM_STEP_COUNT) has been drawn -- see time_anim_timer_callback.
+// Gated behind s_animations_enabled: start_time_animation checks it before
+// ever setting either away from -1, and inbox_received_callback forces both
+// back to -1 (and cancels any in-flight timer) the moment the setting is
+// switched off, so a glitch can't get stuck mid-animation on the display.
+static int s_hours_glitch_step = -1;
+static int s_minutes_glitch_step = -1;
+static AppTimer *s_time_anim_timer = NULL;
+static bool s_animations_enabled = true;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -330,6 +365,51 @@ static void draw_wide_date_row(GContext *ctx, GRect bounds, RowPosition position
                       GTextAlignmentCenter, NULL);
 }
 
+// One glitchy redraw of a whole time row -- see TIME_ANIM_STEP_COUNT above
+// for why this can't operate per-row/per-glyph the way the browser mockup
+// did. Picks one of three looks each call (position jitter, a two-color
+// offset double-draw standing in for a chromatic-aberration split, or a
+// full dropout), then independently, on top of whichever of those just
+// drew, sometimes tears a horizontal strip back out with a flat bar in the
+// background color -- a cheap scanline-drop look. primary/split are the
+// row's own color and the *other* row's color respectively (hour: accent
+// primary, text split; minute: text primary, accent split), so a split
+// frame always shows both colors from the actual palette rather than an
+// unrelated third one.
+static void draw_glitch_row(GContext *ctx, const char *text, GRect rest_rect,
+                             GColor primary, GColor split) {
+  int mode = rand() % 3;
+  if (mode == 0) {
+    GRect frame = rest_rect;
+    frame.origin.x += (rand() % (2 * GLITCH_JITTER_MAX_X + 1)) - GLITCH_JITTER_MAX_X;
+    frame.origin.y += (rand() % (2 * GLITCH_JITTER_MAX_Y + 1)) - GLITCH_JITTER_MAX_Y;
+    graphics_context_set_text_color(ctx, primary);
+    graphics_draw_text(ctx, text, s_time_font, frame,
+                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  } else if (mode == 1) {
+    // Dropout -- this frame renders nothing for the row at all.
+  } else {
+    GRect left = rest_rect, right = rest_rect;
+    left.origin.x -= GLITCH_SPLIT_OFFSET;
+    right.origin.x += GLITCH_SPLIT_OFFSET;
+    graphics_context_set_text_color(ctx, split);
+    graphics_draw_text(ctx, text, s_time_font, left,
+                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+    graphics_context_set_text_color(ctx, primary);
+    graphics_draw_text(ctx, text, s_time_font, right,
+                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
+
+  if (rand() % 100 < GLITCH_TEAR_CHANCE_PERCENT) {
+    int16_t bar_h = GLITCH_TEAR_HEIGHT_MIN +
+        (rand() % (GLITCH_TEAR_HEIGHT_MAX - GLITCH_TEAR_HEIGHT_MIN + 1));
+    int16_t bar_y = rest_rect.origin.y + (rand() % rest_rect.size.h);
+    graphics_context_set_fill_color(ctx, s_color_background);
+    graphics_fill_rect(ctx, GRect(rest_rect.origin.x - 6, bar_y,
+                                   rest_rect.size.w + 12, bar_h), 0, GCornerNone);
+  }
+}
+
 static void draw_time(GContext *ctx, GRect bounds) {
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
@@ -341,17 +421,28 @@ static void draw_time(GContext *ctx, GRect bounds) {
 
   int16_t time_row1_top = time_row1_top_for(bounds);
   int16_t time_row2_top = time_row1_top + TIME_ROW_HEIGHT + TIME_ROW_GAP;
+  GRect hour_rect = GRect(0, time_row1_top, bounds.size.w, TIME_ROW_HEIGHT);
+  GRect minute_rect = GRect(0, time_row2_top, bounds.size.w, TIME_ROW_HEIGHT);
+
+  bool hour_glitchy = s_hours_glitch_step >= 0 && s_hours_glitch_step < TIME_ANIM_STEP_COUNT;
+  bool minute_glitchy = s_minutes_glitch_step >= 0 && s_minutes_glitch_step < TIME_ANIM_STEP_COUNT;
 
   // Accent color highlights the hour row only; minutes use the base text
   // color, same as everything else on the face.
-  graphics_context_set_text_color(ctx, s_color_accent);
-  graphics_draw_text(ctx, hours, s_time_font,
-                      GRect(0, time_row1_top, bounds.size.w, TIME_ROW_HEIGHT),
-                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  graphics_context_set_text_color(ctx, s_color_text);
-  graphics_draw_text(ctx, minutes, s_time_font,
-                      GRect(0, time_row2_top, bounds.size.w, TIME_ROW_HEIGHT),
-                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  if (hour_glitchy) {
+    draw_glitch_row(ctx, hours, hour_rect, s_color_accent, s_color_text);
+  } else {
+    graphics_context_set_text_color(ctx, s_color_accent);
+    graphics_draw_text(ctx, hours, s_time_font, hour_rect,
+                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
+  if (minute_glitchy) {
+    draw_glitch_row(ctx, minutes, minute_rect, s_color_text, s_color_accent);
+  } else {
+    graphics_context_set_text_color(ctx, s_color_text);
+    graphics_draw_text(ctx, minutes, s_time_font, minute_rect,
+                        GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
 }
 
 // Horizontal center shared by every narrow (left/right) badge, regardless of
@@ -752,6 +843,28 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     s_use_24h_time = use_24h_tuple->value->int32 != 0;
   }
 
+  // Covers every animation currently on the face (just the time-row glitch
+  // today; see s_hours_glitch_step/s_minutes_glitch_step) and is meant to
+  // keep covering any future one (heart pulse, battery blink, weather
+  // transition -- see issues #55/#57/#58) rather than each animation
+  // growing its own toggle. Switching this off mid-glitch needs an active
+  // reset, not just flipping the bool -- start_time_animation only checks
+  // it on the *next* tick, so without this a glitch already in flight would
+  // run to completion (or, worse, get stuck if the app never ticks again
+  // before the settings page reopens).
+  Tuple *animations_tuple = dict_find(iterator, MESSAGE_KEY_animationsEnabled);
+  if (animations_tuple) {
+    s_animations_enabled = animations_tuple->value->int32 != 0;
+    if (!s_animations_enabled) {
+      if (s_time_anim_timer) {
+        app_timer_cancel(s_time_anim_timer);
+        s_time_anim_timer = NULL;
+      }
+      s_hours_glitch_step = -1;
+      s_minutes_glitch_step = -1;
+    }
+  }
+
   Tuple *temp_tuple = dict_find(iterator, MESSAGE_KEY_weatherTemp);
   if (temp_tuple) {
     s_weather_temp = temp_tuple->value->int32;
@@ -858,10 +971,53 @@ static void health_handler(HealthEventType event, void *context) {
 // Time handling
 // ============================================================================
 
+// Advances whichever glitch step(s) are active and reschedules only while
+// at least one row hasn't reached its settle frame yet -- stopping the
+// timer outright once both are done avoids a free-running timer between
+// ticks, matching this repo's convention of brief app_timer_register()
+// bursts rather than continuous redraws (see CLAUDE.md). A row's step is
+// reset to -1 the moment its settle frame (step == TIME_ANIM_STEP_COUNT)
+// has been drawn, both to mark it done for this callback's own
+// reschedule check and so the *next* tick's start_time_animation begins
+// from a clean -1 rather than a stale finished value.
+static void time_anim_timer_callback(void *context) {
+  s_time_anim_timer = NULL;
+  if (s_hours_glitch_step >= 0) s_hours_glitch_step++;
+  if (s_minutes_glitch_step >= 0) s_minutes_glitch_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool hours_done = s_hours_glitch_step < 0 || s_hours_glitch_step >= TIME_ANIM_STEP_COUNT;
+  bool minutes_done = s_minutes_glitch_step < 0 || s_minutes_glitch_step >= TIME_ANIM_STEP_COUNT;
+  if (s_hours_glitch_step >= TIME_ANIM_STEP_COUNT) s_hours_glitch_step = -1;
+  if (s_minutes_glitch_step >= TIME_ANIM_STEP_COUNT) s_minutes_glitch_step = -1;
+  if (!hours_done || !minutes_done) {
+    s_time_anim_timer = app_timer_register(TIME_ANIM_INTERVAL_MS, time_anim_timer_callback, NULL);
+  }
+}
+
+// Kicks off the minute row's glitch on every tick (MINUTE_UNIT fires
+// exactly once per minute change, so every tick_handler call is a real
+// minute change) and the hour row's alongside it only when the hour also
+// rolled over (tm_min == 0, the same signal request_weather_update already
+// uses below). No-ops entirely when animations are turned off in Settings
+// (see s_animations_enabled/inbox_received_callback) -- the steps then
+// simply never leave -1, so draw_time always takes its plain, non-glitchy
+// path.
+static void start_time_animation(bool new_hour) {
+  if (!s_animations_enabled) return;
+  s_minutes_glitch_step = 0;
+  if (new_hour) {
+    s_hours_glitch_step = 0;
+  }
+  if (!s_time_anim_timer) {
+    s_time_anim_timer = app_timer_register(TIME_ANIM_INTERVAL_MS, time_anim_timer_callback, NULL);
+  }
+}
+
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_steps_data();
   update_heart_rate_data();
   update_battery_data();
+  start_time_animation(tick_time->tm_min == 0);
   layer_mark_dirty(s_canvas_layer);
   if (tick_time->tm_min == 0) {
     request_weather_update();
@@ -920,6 +1076,10 @@ static void main_window_load(Window *window) {
 }
 
 static void main_window_unload(Window *window) {
+  if (s_time_anim_timer) {
+    app_timer_cancel(s_time_anim_timer);
+    s_time_anim_timer = NULL;
+  }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     gdraw_command_image_destroy(s_weather_icon_images[i]);
@@ -935,6 +1095,10 @@ static void main_window_unload(Window *window) {
 }
 
 static void init() {
+  // Seeds draw_glitch_row's rand() calls -- doesn't need to be
+  // cryptographically random, just different from one launch to the next.
+  srand((unsigned int)time(NULL));
+
   // Light preset defaults (see custom-clay.js); overridden once Clay sends
   // real values via inbox_received_callback, same as the other settings.
   s_color_background = GColorWhite;

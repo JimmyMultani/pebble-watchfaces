@@ -76,6 +76,20 @@
 // convention as TIME_ANIM_STEP_COUNT above.
 #define HEART_PULSE_STEP_COUNT 4
 #define HEART_PULSE_INTERVAL_MS 70
+// Sunny weather icon "rays grow in" -- weather-sunny.pdc's 8 individual ray
+// commands (see WEATHER_SUNNY_RAYS) are animated independently of its disc
+// command, unlike every scale/slide transition considered for the other
+// weather icons: the rays extend from collapsed-at-the-disc out to their
+// real resting length whenever the weather icon changes *to* sunny (see
+// inbox_received_callback). Every other weather icon still swaps instantly
+// until it gets its own dedicated per-icon animation (issue #58). Same
+// timer-firing budget/free-first-frame convention as HEART_PULSE_STEP_COUNT,
+// just a longer budget -- a grow-out/grow-in/grow-out bounce (see
+// WEATHER_RAY_GROW_PERCENT) reads better with more room to overshoot and
+// settle than a single grow would.
+#define WEATHER_ICON_INDEX_SUNNY 0
+#define WEATHER_RAY_GROW_STEP_COUNT 5
+#define WEATHER_RAY_GROW_INTERVAL_MS 100
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -199,6 +213,16 @@ static AppTimer *s_heart_anim_timer = NULL;
 // there's no prior displayed value to have "changed" from yet. See
 // update_heart_rate_data.
 static bool s_heart_rate_initialized = false;
+// -1 = at rest (draw_icon_in_rect leaves every ray at its real resting
+// length); 0..WEATHER_RAY_GROW_STEP_COUNT-1 = mid-grow, indexing
+// WEATHER_RAY_GROW_PERCENT. Same disable/reset handling as the heart pulse
+// step above -- see inbox_received_callback. No "first reading" suppression
+// needed here the way s_heart_rate_initialized suppresses heart's pulse --
+// s_weather_icon_index already defaults to WEATHER_ICON_INDEX_SUNNY (0), so
+// a launch-time icon that's already sunny naturally reads as "unchanged"
+// the first time real weather data confirms it.
+static int s_weather_ray_grow_step = -1;
+static AppTimer *s_weather_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -254,6 +278,70 @@ static int16_t heart_pulse_scale_percent(void) {
   return HEART_PULSE_SCALE_PERCENT[s_heart_pulse_step];
 }
 
+// weather-sunny.pdc's command list is [0]=disc, [1..8]=8 individual 2-point
+// ray lines, each running from a point close to the disc ("inner") out to
+// the icon's edge ("outer") -- decoded directly from the .pdc's own point
+// data, not eyeballed. Only the outer point of each ray is ever animated
+// (see draw_icon_in_rect); the inner point is left exactly as loaded, which
+// is what keeps every ray's own rest position exactly matching the source
+// art instead of drifting through repeated reads of a mutated point.
+// svg2pdc.py doesn't preserve a consistent point order between rays (most
+// rays store outer at point index 0, but one -- WEATHER_SUNNY_RAY_OUTER_IDX
+// index 6 -- stores it at index 1), so that index is tracked per ray rather
+// than assumed.
+#define WEATHER_SUNNY_RAY_COUNT 8
+#define WEATHER_SUNNY_RAY_FIRST_COMMAND_INDEX 1
+typedef struct {
+  GPoint inner;
+  GPoint outer;
+} RayPoints;
+static const RayPoints WEATHER_SUNNY_RAYS[WEATHER_SUNNY_RAY_COUNT] = {
+  { {12, 3}, {12, 1} },
+  { {12, 21}, {12, 24} },
+  { {5, 19}, {1, 23} },
+  { {5, 5}, {3, 3} },
+  { {19, 19}, {23, 23} },
+  { {19, 5}, {21, 3} },
+  { {3, 12}, {1, 12} },
+  { {21, 12}, {23, 12} },
+};
+static const uint8_t WEATHER_SUNNY_RAY_OUTER_IDX[WEATHER_SUNNY_RAY_COUNT] = {
+  0, 0, 0, 0, 0, 0, 1, 0,
+};
+
+// Percent grown (0 = collapsed flush against the disc, 100 = full resting
+// length, >100 = overshoots past the ray's real resting length) for each
+// grow step -- step 0 is the free first frame (see
+// WEATHER_RAY_GROW_STEP_COUNT), 100 is implicit/at-rest so it needs no
+// table entry, same convention as HEART_PULSE_SCALE_PERCENT. Reads as three
+// phases: grow out past rest (0 -> 70 -> 135), grow back in below rest
+// (135 -> 85), then grow out once more to settle (85 -> 105 -> [implicit
+// 100]) -- a bounce rather than a single linear extend.
+static const int16_t WEATHER_RAY_GROW_PERCENT[WEATHER_RAY_GROW_STEP_COUNT] = {
+  0, 70, 135, 85, 105,
+};
+
+static int16_t weather_ray_grow_percent(void) {
+  if (s_weather_ray_grow_step < 0 || s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT) {
+    return 100;
+  }
+  return WEATHER_RAY_GROW_PERCENT[s_weather_ray_grow_step];
+}
+
+// gdraw_command_get_point/set_point expose a precise-path command's points
+// in the PDC pipeline's own raw 1/8-pixel fixed-point encoding, not plain
+// pixel coordinates -- confirmed at runtime by reading back the sunny
+// icon's own untouched disc point (loaded value (10,6) reads back as
+// (76,44); 76 == 10*8-4, 44 == 6*8-4, matching svg2pdc.py's own
+// to_precise_coord/round((v-0.5)*8) exactly). WEATHER_SUNNY_RAYS is kept in
+// plain, human-readable pixel units for clarity; every point actually
+// written back via gdraw_command_set_point has to be converted through
+// this first, or it lands compressed near the icon's origin instead of
+// where it's supposed to be.
+static int16_t weather_sunny_precise_coord(int16_t whole_pixel) {
+  return (int16_t)(whole_pixel * 8 - 4);
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -297,6 +385,29 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
           gdraw_command_image_get_command_list(icon.pdc), 1);
       if (pulse_stroke) {
         gdraw_command_set_stroke_color(pulse_stroke, pulsing ? s_color_text : GColorClear);
+      }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_SUNNY]) {
+      // Unconditional every draw (not just while s_weather_ray_grow_step is
+      // mid-grow) for the same reason the heart's pulse-stroke toggle above
+      // is unconditional -- it's what guarantees every ray is back at its
+      // real resting length the instant the animation ends or gets reset
+      // (e.g. animationsEnabled switched off mid-grow), rather than only on
+      // whichever draw happened to be in flight when the step reset to -1.
+      int16_t percent = weather_ray_grow_percent();
+      GDrawCommandList *ray_list = gdraw_command_image_get_command_list(icon.pdc);
+      for (int i = 0; i < WEATHER_SUNNY_RAY_COUNT; i++) {
+        GDrawCommand *ray = gdraw_command_list_get_command(
+            ray_list, WEATHER_SUNNY_RAY_FIRST_COMMAND_INDEX + i);
+        if (!ray) continue;
+        GPoint inner = WEATHER_SUNNY_RAYS[i].inner;
+        GPoint outer = WEATHER_SUNNY_RAYS[i].outer;
+        GPoint grown = {
+          .x = weather_sunny_precise_coord(
+              (int16_t)(inner.x + (outer.x - inner.x) * percent / 100)),
+          .y = weather_sunny_precise_coord(
+              (int16_t)(inner.y + (outer.y - inner.y) * percent / 100)),
+        };
+        gdraw_command_set_point(ray, WEATHER_SUNNY_RAY_OUTER_IDX[i], grown);
       }
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
@@ -814,6 +925,29 @@ static void request_weather_update() {
   app_message_outbox_send();
 }
 
+static void weather_anim_timer_callback(void *context) {
+  s_weather_anim_timer = NULL;
+  if (s_weather_ray_grow_step >= 0) s_weather_ray_grow_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool grow_done = s_weather_ray_grow_step < 0 || s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT;
+  if (s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT) s_weather_ray_grow_step = -1;
+  if (!grow_done) {
+    s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
+  }
+}
+
+// Only sunny has a dedicated animation so far -- see inbox_received_callback,
+// which calls this only when the incoming icon index differs from the
+// current one *and* the new one is WEATHER_ICON_INDEX_SUNNY. Every other
+// weather icon change still swaps instantly (issue #58's remaining icons).
+static void start_weather_ray_grow_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_ray_grow_step = 0;
+  if (!s_weather_anim_timer) {
+    s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -873,6 +1007,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_heart_anim_timer = NULL;
       }
       s_heart_pulse_step = -1;
+      if (s_weather_anim_timer) {
+        app_timer_cancel(s_weather_anim_timer);
+        s_weather_anim_timer = NULL;
+      }
+      s_weather_ray_grow_step = -1;
     }
   }
 
@@ -885,6 +1024,14 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   if (icon_tuple) {
     int index = icon_tuple->value->int32;
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
+      // Only trigger sunny's grow-in on a genuine change, not on every
+      // redundant AppMessage sync that happens to resend the same index
+      // (e.g. request_weather_update's 30-minute poll re-confirming
+      // unchanged conditions) -- same reasoning as
+      // update_heart_rate_data's own new_bpm != s_heart_rate_bpm check.
+      if (index != s_weather_icon_index && index == WEATHER_ICON_INDEX_SUNNY) {
+        start_weather_ray_grow_animation();
+      }
       s_weather_icon_index = index;
     }
   }
@@ -1124,6 +1271,10 @@ static void main_window_unload(Window *window) {
   if (s_heart_anim_timer) {
     app_timer_cancel(s_heart_anim_timer);
     s_heart_anim_timer = NULL;
+  }
+  if (s_weather_anim_timer) {
+    app_timer_cancel(s_weather_anim_timer);
+    s_weather_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

@@ -3,9 +3,12 @@
 
 // Weather, steps, and heart icons are pebble-dev/iconography SVGs converted
 // to PDC and drawn as GDrawCommandImage at their own native bounding box
-// rather than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- the
-// remaining still-bitmap icon slot (battery, below) happens to share the
-// same 25x25 size, but for an unrelated reason (its own hand-drawn shell).
+// rather than scaled (see resources/images/THIRD_PARTY_NOTICES.md) -- heart
+// is the one exception, briefly scaled up via
+// gdraw_command_image_set_bounds_size() during its data-refresh pulse (see
+// HEART_PULSE_STEP_COUNT and draw_icon_in_rect). The remaining still-bitmap
+// icon slot (battery, below) happens to share the same 25x25 size, but for
+// an unrelated reason (its own hand-drawn shell).
 // Steps' actual source (Pebble_25x25_Activity.svg) is a non-square 24x17
 // despite the "25x25" filename, so it renders top-left anchored inside this
 // square with a few px of slack on the right/bottom rather than filling it
@@ -27,7 +30,6 @@
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
 #define NO_HEART_RATE_READING INT32_MIN
-#define BADGE_EDGE_MARGIN 5
 // gabbro's real display (260x260) has more vertical room than emery's, so
 // its time digits render at a dedicated larger size (FONT_PIXEL_ROUND_70,
 // package.json) instead of sharing emery's 56px font. 70 is 10*7, staying
@@ -66,6 +68,14 @@
 #define GLITCH_TEAR_HEIGHT_MIN 2
 #define GLITCH_TEAR_HEIGHT_MAX 5
 #define GLITCH_TEAR_CHANCE_PERCENT 40
+// Heart-rate icon "pulse" -- a runtime scale swell via
+// gdraw_command_image_set_bounds_size(), triggered whenever a fresh
+// health_service reading differs from what's currently displayed (see
+// update_heart_rate_data) rather than on every redraw regardless of
+// whether anything changed. Same timer-firing budget/free-first-frame
+// convention as TIME_ANIM_STEP_COUNT above.
+#define HEART_PULSE_STEP_COUNT 4
+#define HEART_PULSE_INTERVAL_MS 70
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -179,6 +189,16 @@ static int s_hours_glitch_step = -1;
 static int s_minutes_glitch_step = -1;
 static AppTimer *s_time_anim_timer = NULL;
 static bool s_animations_enabled = true;
+// -1 = at rest (draw_icon_in_rect draws the heart icon at its native size);
+// 0..HEART_PULSE_STEP_COUNT-1 = mid-pulse, indexing
+// HEART_PULSE_SCALE_PERCENT. Same disable/reset handling as the glitch
+// steps above -- see inbox_received_callback.
+static int s_heart_pulse_step = -1;
+static AppTimer *s_heart_anim_timer = NULL;
+// Suppresses the pulse on the very first heart-rate reading after launch --
+// there's no prior displayed value to have "changed" from yet. See
+// update_heart_rate_data.
+static bool s_heart_rate_initialized = false;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -218,6 +238,22 @@ typedef struct {
   GDrawCommandImage *pdc;
 } Icon;
 
+// Percent-of-native size for each pulse step (0 == the free first frame,
+// piggybacked on the data-refresh's own redraw; HEART_PULSE_STEP_COUNT-1 ==
+// the last step drawn before the final timer firing resets back to -1/100%
+// -- see heart_anim_timer_callback). A grow-then-settle swell -- the settle
+// frame itself needs no table entry since -1 already means "at rest."
+static const int16_t HEART_PULSE_SCALE_PERCENT[HEART_PULSE_STEP_COUNT] = {
+  108, 124, 114, 104,
+};
+
+static int16_t heart_pulse_scale_percent(void) {
+  if (s_heart_pulse_step < 0 || s_heart_pulse_step >= HEART_PULSE_STEP_COUNT) {
+    return 100;
+  }
+  return HEART_PULSE_SCALE_PERCENT[s_heart_pulse_step];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -226,12 +262,44 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
     // Drawn at the icon's native bounding box (WEATHER_ICON_SIZE, matching
     // the source SVGs' 25x25 viewBox) rather than scaled via
     // gdraw_command_image_set_bounds_size -- frame is always sized to
-    // WEATHER_ICON_SIZE by callers, so offset alone is enough.
+    // WEATHER_ICON_SIZE by callers, so offset alone is enough. The heart
+    // icon is the one exception (see heart_pulse_scale_percent), which is
+    // why its bounds_size is (re)set unconditionally below rather than
+    // left at whatever the image last happened to have.
     //
     // On (the default) -- gives the precise-path stroke/fill commands
     // svg2pdc.py emits smooth edges instead of hard aliased ones.
     graphics_context_set_antialiased(ctx, true);
-    gdraw_command_image_draw(ctx, icon.pdc, frame.origin);
+    GPoint offset = frame.origin;
+    if (icon.pdc == s_heart_icon_image) {
+      int16_t percent = heart_pulse_scale_percent();
+      int16_t size = frame.size.w * percent / 100;
+      gdraw_command_image_set_bounds_size(icon.pdc, GSize(size, size));
+      // Grow around the icon's own center rather than its top-left corner,
+      // so it reads as a pulse instead of the icon shifting down-right.
+      offset.x -= (size - frame.size.w) / 2;
+      offset.y -= (size - frame.size.h) / 2;
+
+      // heart-icon.pdc's interior EKG "pulse" stroke (command index 1 --
+      // reordered after the outline command so it draws on top of the
+      // outline's fill instead of being painted over by it, see
+      // THIRD_PARTY_NOTICES.md) is meant to read as an active heartbeat
+      // monitor flourish only while the pulse animation is actually
+      // running, not as a permanent part of the icon at rest. Toggling its
+      // stroke color unconditionally on every draw (rather than, say, once
+      // when the pulse starts/stops) is what makes this correct even
+      // across a theme color change -- retint_icons() resets every
+      // command's stroke to the new text color, including this one, so
+      // leaving it toggled off any other way would let a color change
+      // silently reveal it while idle.
+      bool pulsing = s_heart_pulse_step >= 0 && s_heart_pulse_step < HEART_PULSE_STEP_COUNT;
+      GDrawCommand *pulse_stroke = gdraw_command_list_get_command(
+          gdraw_command_image_get_command_list(icon.pdc), 1);
+      if (pulse_stroke) {
+        gdraw_command_set_stroke_color(pulse_stroke, pulsing ? s_color_text : GColorClear);
+      }
+    }
+    gdraw_command_image_draw(ctx, icon.pdc, offset);
   }
 }
 
@@ -447,14 +515,21 @@ static void draw_time(GContext *ctx, GRect bounds) {
 
 // Horizontal center shared by every narrow (left/right) badge, regardless of
 // what it's showing: the midpoint between the time block's measured edge and
-// the safe circle's edge on the given side, clamped so the whole badge stays
-// on-screen. content_width is measured once across *both* badges by the
-// caller (see canvas_update_proc) and passed in here, rather than each badge
-// sizing itself from its own text -- otherwise a wider value on one side
-// (e.g. weather's "-15°C" vs. a "100" bpm reading) makes that badge visibly
-// bigger than its counterpart instead of the two matching.
-static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on_right,
-                                             int16_t content_width) {
+// the safe circle's edge on the given side -- so the gap from the time block
+// to the badge equals the gap from the badge to the safe edge, by
+// construction, on both sides. Always the same fixed point regardless of
+// content: an earlier version clamped this inward for wide live content
+// (e.g. a 3-digit bpm reading, or steps' "999K"), which both broke the
+// equal-gap symmetry and made the badge's position depend on its own
+// live value -- confirmed on-device shifting a 2-digit bpm reading (which
+// happened to land inside the clamp's safe range and looked "properly
+// centered") away from a 3-digit one (which didn't). Every slot type's
+// realistic text at this badge font size fits well within the natural gap
+// on either side of this point; only a pathological, already-considered-
+// tight value (steps' documented 999K cap) could theoretically brush the
+// screen edge here, which is an acceptable tradeoff for a position that's
+// otherwise always correct and always stable.
+static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on_right) {
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
@@ -466,26 +541,7 @@ static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on
   // below-center value away from center but an above-center value toward
   // it, silently breaking the mirror. A single shared offset can't do that.
   int16_t column_offset = (widest_digits.w / 2 + area.safe_radius) / 2;
-  int16_t column_center_x = on_right ? area.center_x + column_offset
-                                      : area.center_x - column_offset;
-
-  // On narrower platforms (e.g. emery) the midpoint between the time block's
-  // edge and the safe edge can sit too close to the true screen edge for a
-  // wide value (e.g. "100%+") to fit — clamp the shared center so the whole
-  // icon+text+bracket group stays fully on-screen instead of clipping.
-  // BADGE_EDGE_MARGIN keeps the box's outer edge from landing exactly on
-  // bounds.size.w/0: confirmed via a worst-case "-15°C" stress test that
-  // graphics_draw_text silently drops the leading character of a centered
-  // string when its box's far edge lands exactly on the layer's boundary
-  // (off-by-one in Pebble's own text clipping, not a bug in this math) --
-  // any nonzero margin avoids it, this repo just needs one consistently.
-  int16_t half_padded_width = content_width / 2 + 10;
-  if (column_center_x - half_padded_width < BADGE_EDGE_MARGIN) {
-    column_center_x = half_padded_width + BADGE_EDGE_MARGIN;
-  } else if (column_center_x + half_padded_width > bounds.size.w - BADGE_EDGE_MARGIN) {
-    column_center_x = bounds.size.w - BADGE_EDGE_MARGIN - half_padded_width;
-  }
-  return column_center_x;
+  return on_right ? area.center_x + column_offset : area.center_x - column_offset;
 }
 
 // Narrow badge: icon above a text value, centered at the screen's true
@@ -493,8 +549,8 @@ static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on
 // every slot type except SLOT_DATE (see draw_narrow_date_badge).
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
                                bool on_right, Icon icon, int16_t icon_size,
-                               const char *text, int16_t content_width) {
-  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right, content_width);
+                               const char *text) {
+  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right);
 
   GSize text_size = graphics_text_layout_get_content_size(
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -528,7 +584,7 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
 // draw_wide_date_row's single-line "JUL 30", split across two rows here
 // since a narrow badge doesn't have the horizontal room for one line).
 static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
-                                    bool on_right, int16_t content_width) {
+                                    bool on_right) {
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
 
@@ -537,7 +593,7 @@ static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
   snprintf(month_buf, sizeof(month_buf), "%s", MONTH_ABBR[t->tm_mon]);
   snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
 
-  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right, content_width);
+  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right);
 
   GSize month_size = graphics_text_layout_get_content_size(
       month_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -579,36 +635,11 @@ static void format_weather_text(char *buf, size_t len) {
   }
 }
 
-// The wider of a badge's icon and its rendered text -- the raw ingredient
-// for the shared content_width both narrow badges are drawn at (see
-// canvas_update_proc and draw_narrow_badge).
-static int16_t measure_badge_content_width(GRect bounds, int16_t icon_size, const char *text) {
-  GSize text_size = graphics_text_layout_get_content_size(
-      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
-      GTextOverflowModeFill, GTextAlignmentCenter);
-  return icon_size > text_size.w ? icon_size : text_size.w;
-}
-
-// SLOT_DATE's narrow-badge content width: the wider of its two stacked
-// lines (month abbreviation, day number) -- there's no icon to compare
-// against, unlike every other slot type (see measure_badge_content_width).
-static int16_t measure_date_badge_content_width(GRect bounds) {
-  time_t now = time(NULL);
-  struct tm *t = localtime(&now);
-  char month_buf[8];
-  char day_buf[8];
-  snprintf(month_buf, sizeof(month_buf), "%s", MONTH_ABBR[t->tm_mon]);
-  snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
-  int16_t month_w = measure_badge_content_width(bounds, 0, month_buf);
-  int16_t day_w = measure_badge_content_width(bounds, 0, day_buf);
-  return month_w > day_w ? month_w : day_w;
-}
-
 // Resolves a SlotType to its current icon/size/value text. Only handles the
 // slot types that render as icon+text (Heart/Steps/Battery/Weather) --
 // SLOT_NONE and SLOT_DATE are handled by their callers before reaching here
-// (see draw_narrow_slot/draw_wide_slot/measure_narrow_slot_content_width),
-// so they fall through to the same NULL-icon default as any unhandled value.
+// (see draw_narrow_slot/draw_wide_slot), so they fall through to the same
+// NULL-icon default as any unhandled value.
 static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_out,
                               char *text_out, size_t text_len) {
   *icon_out = (Icon){0};
@@ -670,32 +701,15 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
   }
 }
 
-// Content width for whichever complication ends up in a narrow (left/right)
-// slot, for the shared-width sizing in canvas_update_proc -- SLOT_NONE
-// contributes nothing, SLOT_DATE has no icon (see
-// measure_date_badge_content_width), everything else is the normal
-// icon-vs-text measurement.
-static int16_t measure_narrow_slot_content_width(GRect bounds, SlotType type) {
-  if (type == SLOT_NONE) return 0;
-  if (type == SLOT_DATE) return measure_date_badge_content_width(bounds);
-
-  Icon icon;
-  int16_t icon_size;
-  char text[SLOT_TEXT_LEN];
-  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
-  return measure_badge_content_width(bounds, icon_size, text);
-}
-
 // Left/right slot: whichever complication the user assigned, drawn as a
 // narrow icon-above-text badge -- or, for SLOT_DATE, two stacked text lines
-// (see draw_narrow_date_badge). content_width is the shared width computed
-// once for both narrow slots by canvas_update_proc, keeping left and right
-// visually matched regardless of which two complications they hold.
+// (see draw_narrow_date_badge). Both badges share the same fixed column
+// position regardless of type or value (see narrow_badge_column_center_x).
 static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
-                              SlotType type, bool on_right, int16_t content_width) {
+                              SlotType type, bool on_right) {
   if (type == SLOT_NONE) return;
   if (type == SLOT_DATE) {
-    draw_narrow_date_badge(ctx, bounds, area, on_right, content_width);
+    draw_narrow_date_badge(ctx, bounds, area, on_right);
     return;
   }
 
@@ -703,7 +717,7 @@ static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
   get_slot_content(type, &icon, &icon_size, text, sizeof(text));
-  draw_narrow_badge(ctx, bounds, area, on_right, icon, icon_size, text, content_width);
+  draw_narrow_badge(ctx, bounds, area, on_right, icon, icon_size, text);
 }
 
 // Wide (icon left, value right, centered as one unit) row shared by the top
@@ -785,17 +799,8 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
   draw_time(ctx, bounds);
   draw_wide_slot(ctx, bounds, area, ROW_POSITION_BOTTOM, s_bottom_slot);
 
-  // The two narrow badges share one bracket width (see draw_narrow_badge)
-  // rather than each sizing its own from its own text, so measure both
-  // sides' content up front regardless of which complications they hold.
-  int16_t badge_content_width = 0;
-  int16_t left_w = measure_narrow_slot_content_width(bounds, s_left_slot);
-  if (left_w > badge_content_width) badge_content_width = left_w;
-  int16_t right_w = measure_narrow_slot_content_width(bounds, s_right_slot);
-  if (right_w > badge_content_width) badge_content_width = right_w;
-
-  draw_narrow_slot(ctx, bounds, area, s_left_slot, /*on_right=*/false, badge_content_width);
-  draw_narrow_slot(ctx, bounds, area, s_right_slot, /*on_right=*/true, badge_content_width);
+  draw_narrow_slot(ctx, bounds, area, s_left_slot, /*on_right=*/false);
+  draw_narrow_slot(ctx, bounds, area, s_right_slot, /*on_right=*/true);
 }
 
 // ============================================================================
@@ -843,14 +848,15 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     s_use_24h_time = use_24h_tuple->value->int32 != 0;
   }
 
-  // Covers every animation currently on the face (just the time-row glitch
-  // today; see s_hours_glitch_step/s_minutes_glitch_step) and is meant to
-  // keep covering any future one (heart pulse, battery blink, weather
-  // transition -- see issues #55/#57/#58) rather than each animation
-  // growing its own toggle. Switching this off mid-glitch needs an active
-  // reset, not just flipping the bool -- start_time_animation only checks
-  // it on the *next* tick, so without this a glitch already in flight would
-  // run to completion (or, worse, get stuck if the app never ticks again
+  // Covers every animation currently on the face (the time-row glitch --
+  // see s_hours_glitch_step/s_minutes_glitch_step -- and the heart-rate
+  // pulse, see s_heart_pulse_step) and is meant to keep covering any future
+  // one (battery blink, weather transition -- see issues #57/#58) rather
+  // than each animation growing its own toggle. Switching this off mid-
+  // animation needs an active reset, not just flipping the bool --
+  // start_time_animation/start_heart_pulse_animation only check it on the
+  // *next* trigger, so without this an animation already in flight would
+  // run to completion (or, worse, get stuck if the app never redraws again
   // before the settings page reopens).
   Tuple *animations_tuple = dict_find(iterator, MESSAGE_KEY_animationsEnabled);
   if (animations_tuple) {
@@ -862,6 +868,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
       }
       s_hours_glitch_step = -1;
       s_minutes_glitch_step = -1;
+      if (s_heart_anim_timer) {
+        app_timer_cancel(s_heart_anim_timer);
+        s_heart_anim_timer = NULL;
+      }
+      s_heart_pulse_step = -1;
     }
   }
 
@@ -950,15 +961,45 @@ static void update_steps_data() {
   }
 }
 
+// Mirrors time_anim_timer_callback's single-timer burst pattern (see
+// TIME_ANIM_STEP_COUNT) but for one value instead of two independent rows.
+static void heart_anim_timer_callback(void *context) {
+  s_heart_anim_timer = NULL;
+  if (s_heart_pulse_step >= 0) s_heart_pulse_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool pulse_done = s_heart_pulse_step < 0 || s_heart_pulse_step >= HEART_PULSE_STEP_COUNT;
+  if (s_heart_pulse_step >= HEART_PULSE_STEP_COUNT) s_heart_pulse_step = -1;
+  if (!pulse_done) {
+    s_heart_anim_timer = app_timer_register(HEART_PULSE_INTERVAL_MS, heart_anim_timer_callback, NULL);
+  }
+}
+
+static void start_heart_pulse_animation() {
+  if (!s_animations_enabled) return;
+  s_heart_pulse_step = 0;
+  if (!s_heart_anim_timer) {
+    s_heart_anim_timer = app_timer_register(HEART_PULSE_INTERVAL_MS, heart_anim_timer_callback, NULL);
+  }
+}
+
 static void update_heart_rate_data() {
   time_t now = time(NULL);
   HealthServiceAccessibilityMask mask =
       health_service_metric_accessible(HealthMetricHeartRateBPM, now, now);
-  if (mask & HealthServiceAccessibilityMaskAvailable) {
-    s_heart_rate_bpm = health_service_peek_current_value(HealthMetricHeartRateBPM);
-  } else {
-    s_heart_rate_bpm = NO_HEART_RATE_READING;
+  int32_t new_bpm = (mask & HealthServiceAccessibilityMaskAvailable)
+      ? health_service_peek_current_value(HealthMetricHeartRateBPM)
+      : NO_HEART_RATE_READING;
+
+  // Pulse whenever a refresh actually changes the displayed value, not on
+  // every tick_handler/health_handler call regardless of whether anything
+  // changed -- health_handler in particular fires on any HealthEventType,
+  // including ones unrelated to heart rate, so this comparison is what
+  // keeps the icon from pulsing on data that didn't move.
+  if (s_heart_rate_initialized && new_bpm != s_heart_rate_bpm) {
+    start_heart_pulse_animation();
   }
+  s_heart_rate_bpm = new_bpm;
+  s_heart_rate_initialized = true;
 }
 
 static void health_handler(HealthEventType event, void *context) {
@@ -1079,6 +1120,10 @@ static void main_window_unload(Window *window) {
   if (s_time_anim_timer) {
     app_timer_cancel(s_time_anim_timer);
     s_time_anim_timer = NULL;
+  }
+  if (s_heart_anim_timer) {
+    app_timer_cancel(s_heart_anim_timer);
+    s_heart_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

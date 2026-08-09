@@ -43,6 +43,20 @@ a closed outline subpath and an open interior "pulse" subpath, giving the
 same closed-fill/open-clear split the weather icons rely on without any
 extra flag.
 
+The source SVG's own subpath order puts the open "pulse" zigzag *before*
+the closed outline, which `svg2pdc.py` preserves as document order (see the
+weather-generic occlusion note above) — but for this icon that ordering is
+wrong: the outline's fill (retinted to the background color, so the heart
+reads as hollow) draws second and paints directly over the pulse stroke
+underneath it, leaving it invisible. Fixed by swapping the two commands'
+byte order directly in the generated `.pdc` (geometry unchanged, draw order
+only), so the outline+fill draws first and the pulse stroke draws on top of
+it, matching a real heartbeat monitor's own reading rather than svg2pdc.py's
+default document-order behavior. At runtime, `draw_icon_in_rect` (see
+`src/c/main.c`) also toggles that stroke's color between the theme color and
+`GColorClear` every draw, so it's only actually visible while the heart-rate
+pulse animation is running, not as a permanent part of the icon at rest.
+
 ## Battery icons (`battery-icon-*.png`)
 
 Original artwork, hand-drawn pixel-by-pixel (not derived from

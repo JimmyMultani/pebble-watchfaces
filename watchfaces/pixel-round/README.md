@@ -19,6 +19,12 @@ pebble install --emulator gabbro      # install on the gabbro emulator
 pebble install --phone <ip>           # install to a paired phone
 ```
 
+## Releases
+
+Releases (GitHub Release + Pebble App Store publish) are automated per the
+repo root's [README.md § Releasing](../../README.md#releasing) — driven by
+Conventional Commits under this directory, via `release-please`.
+
 ## Target platforms
 
 **emery** (Pebble Time 2, rectangular) and **gabbro** (Pebble Round 2,

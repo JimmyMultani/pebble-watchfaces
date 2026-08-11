@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      paths_released: ${{ steps.release.outputs.paths_released }}
+      release_info: ${{ steps.map.outputs.release_info }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # release-please-action exposes per-path outputs as flat "<path>--<field>"
+      # keys (e.g. "watchfaces/pixel-round--tag_name"). Regroup them into a
+      # {path: {tag_name, body}} map so the fan-out job below can index by
+      # path without this workflow needing to hardcode watchface names.
+      - name: Regroup per-path release outputs
+        id: map
+        env:
+          RELEASE_OUTPUTS: ${{ toJson(steps.release.outputs) }}
+        run: |
+          release_info=$(printf '%s' "$RELEASE_OUTPUTS" | jq -c '
+            to_entries
+            | map(select(.key | test("--(tag_name|body)$")))
+            | reduce .[] as $e ({};
+                ($e.key | split("--")) as $parts
+                | .[$parts[0]][$parts[1]] = $e.value
+              )
+          ')
+          echo "release_info=$release_info" >> "$GITHUB_OUTPUT"
+
+  build-and-publish:
+    needs: release-please
+    if: needs.release-please.outputs.paths_released != '[]' && needs.release-please.outputs.paths_released != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJson(needs.release-please.outputs.paths_released) }}
+    steps:
+      - name: Resolve release info for this watchface
+        id: info
+        env:
+          RELEASE_INFO: ${{ needs.release-please.outputs.release_info }}
+          PATH_KEY: ${{ matrix.path }}
+        run: |
+          info=$(printf '%s' "$RELEASE_INFO" | jq -c --arg p "$PATH_KEY" '.[$p]')
+          echo "tag_name=$(printf '%s' "$info" | jq -r '.tag_name')" >> "$GITHUB_OUTPUT"
+          {
+            echo "body<<RELEASE_BODY_EOF"
+            printf '%s' "$info" | jq -r '.body'
+            echo "RELEASE_BODY_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.info.outputs.tag_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Enable Corepack and install JS dependencies
+        run: |
+          corepack enable
+          yarn install --immutable
+
+      - name: Load pinned toolchain versions
+        id: versions
+        run: |
+          echo "python=$(cat .python-version)" >> "$GITHUB_OUTPUT"
+          echo "pebble_tool=$(cat .pebble-tool-version)" >> "$GITHUB_OUTPUT"
+          echo "pebble_sdk=$(cat .pebble-sdk-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - name: Install pebble-tool
+        run: |
+          uv tool install pebble-tool==${{ steps.versions.outputs.pebble_tool }} --python ${{ steps.versions.outputs.python }}
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Pebble SDK
+        id: pebble-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pebble-sdk
+          key: pebble-sdk-${{ runner.os }}-${{ steps.versions.outputs.pebble_sdk }}
+
+      - name: Install Pebble SDK
+        if: steps.pebble-sdk-cache.outputs.cache-hit != 'true'
+        run: pebble sdk install ${{ steps.versions.outputs.pebble_sdk }}
+
+      - name: Build watchface
+        working-directory: ${{ matrix.path }}
+        run: pebble build
+
+      - name: Attach .pbw to GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.info.outputs.tag_name }}
+        run: |
+          watchface=$(basename "${{ matrix.path }}")
+          gh release upload "$TAG_NAME" "${{ matrix.path }}/build/${watchface}.pbw" --repo "${{ github.repository }}"
+
+      # pebble-tool auto-refreshes the id token from the stored refresh token
+      # (see FirebaseAccount._refresh_id_token) on every subsequent command, so
+      # this bootstraps a session good for the rest of the job even though the
+      # bootstrap id_token itself may already be stale.
+      - name: Authenticate pebble-tool for App Store publish
+        env:
+          PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
+          PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
+          PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
+        run: |
+          pebble login \
+            --id-token "$PEBBLE_FIREBASE_ID_TOKEN" \
+            --refresh-token "$PEBBLE_FIREBASE_REFRESH_TOKEN" \
+            --local-id "$PEBBLE_FIREBASE_LOCAL_ID" \
+            --expires-in 0 \
+            --no-open-browser
+
+      - name: Publish to Pebble App Store
+        working-directory: ${{ matrix.path }}
+        env:
+          RELEASE_NOTES: ${{ steps.info.outputs.body }}
+        run: |
+          description=$(jq -r '.pebble.appStoreDescription // empty' package.json)
+          category=$(jq -r '.pebble.appStoreCategory // empty' package.json)
+          pebble publish --non-interactive --is-published \
+            --release-notes "$RELEASE_NOTES" \
+            ${description:+--description "$description"} \
+            ${category:+--category "$category"}

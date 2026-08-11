@@ -90,31 +90,10 @@ release gets no PR and no release. Merging that PR:
    to push the same version live on the Pebble App Store — release and
    publish happen together, with no separate manual step.
 
-### One-time setup: App Store publish credentials
-
-`pebble publish` needs a Firebase credential in CI, since the normal
-`pebble login` flow requires an interactive browser. Bootstrap it once,
-locally, with a Rebble account that has access to the target App Store apps:
-
-```sh
-pebble login              # opens a browser, completes the normal OAuth flow
-```
-
-Then read the stored credentials (macOS:
-`~/Library/Application Support/Pebble SDK/oauth_firebase/firebase_oauth_storage.json`;
-Linux: `~/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json`)
-and set these as repo secrets (Settings → Secrets and variables → Actions):
-
-| Secret | From credentials file field |
-|---|---|
-| `PEBBLE_FIREBASE_ID_TOKEN` | `id_token` |
-| `PEBBLE_FIREBASE_REFRESH_TOKEN` | `refresh_token` |
-| `PEBBLE_FIREBASE_LOCAL_ID` | `firebase_user_id` |
-
-`pebble-tool` auto-refreshes the ID token from the refresh token on every
-call, so the CI workflow's bootstrap login (`--expires-in 0`) stays valid
-indefinitely without re-running this setup — only redo it if the refresh
-token is revoked (e.g. the account's password changes).
+`pebble publish` authenticates in CI via a Firebase credential stored in
+repo secrets (`PEBBLE_FIREBASE_ID_TOKEN`, `PEBBLE_FIREBASE_REFRESH_TOKEN`,
+`PEBBLE_FIREBASE_LOCAL_ID`) rather than the normal interactive-browser
+`pebble login` flow.
 
 ### First publish for a new watchface
 

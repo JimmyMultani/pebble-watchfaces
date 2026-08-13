@@ -23,7 +23,7 @@ jobs:
           manifest-file: .release-please-manifest.json
 
       # release-please-action exposes per-path outputs as flat "<path>--<field>"
-      # keys (e.g. "watchfaces/pixel-round--tag_name"). Regroup them into a
+      # keys (e.g. "watchfaces/glitch--tag_name"). Regroup them into a
       # {path: {tag_name, body}} map so the fan-out job below can index by
       # path without this workflow needing to hardcode watchface names.
       - name: Regroup per-path release outputs

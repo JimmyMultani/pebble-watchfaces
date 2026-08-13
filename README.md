@@ -84,7 +84,7 @@ release gets no PR and no release. Merging that PR:
 
 1. Bumps the watchface's `package.json` `version`, updates its `CHANGELOG.md`,
    and tags the release as `<watchface-name>-v<version>` (e.g.
-   `pixel-round-v1.1.0`).
+   `glitch-v1.1.0`).
 2. Triggers `build-and-publish`, which builds the `.pbw`, attaches it to the
    GitHub Release, and runs `pebble publish --non-interactive --is-published`
    to push the same version live on the Pebble App Store — release and

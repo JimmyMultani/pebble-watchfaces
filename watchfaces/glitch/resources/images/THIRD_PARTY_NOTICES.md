@@ -68,7 +68,7 @@ and erode-and-subtract constructions) that repeatedly produced a broken or
 illegibly thin outline at this pixel budget. Hand-drawing both the shell and
 the bolt directly was more reliable than either.
 
-`pixel-round` now shows one of 6 fixed icons per battery-slot render:
+`Glitch` now shows one of 6 fixed icons per battery-slot render:
 5 plain levels (10/25/50/75/100%, picked via `battery_icon_level_index()` in
 `src/c/main.c` — 10% doubles as "low battery", reading as a hollow rectangle
 rather than a proportional sliver) plus one charging icon, independent of

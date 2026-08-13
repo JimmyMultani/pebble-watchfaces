@@ -5,7 +5,7 @@ option is fetching on the phone (PebbleKit JS) and relaying the result to
 the watch over `AppMessage`. This isn't a workaround, it's the only pattern
 that exists on this SDK.
 
-Reference implementation: `watchfaces/pixel-round` (`src/pkjs/weather.js` +
+Reference implementation: `watchfaces/glitch` (`src/pkjs/weather.js` +
 `src/c/main.c`), following the same approach as
 [freakified/TimeStylePebble](https://github.com/freakified/TimeStylePebble)
 and the vendored skill's `templates/weather-watchface.c` /
@@ -77,7 +77,7 @@ doesn't provide.
 
 ## Historical note (Alloy/Moddable)
 
-`pixel-round` originally ran on Alloy/Moddable, where the same phone-fetch
+`Glitch` originally ran on Alloy/Moddable, where the same phone-fetch
 pattern was necessary for a different reason: `Location` + `fetch()`
 running *on the watch* (via `@moddable/pebbleproxy`) reliably exhausted the
 XS JS heap on top of that app's font/time/date module set (see `CLAUDE.md`'s

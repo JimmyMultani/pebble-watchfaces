@@ -1,4 +1,4 @@
-# pixel-round
+# Glitch
 
 A classic Pebble C SDK watchface — `main.c` + `Window`/`Layer`, built with
 the vendored `.claude/skills/pebble-watchface` skill's conventions. Migrated

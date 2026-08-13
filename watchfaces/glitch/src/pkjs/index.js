@@ -5,7 +5,7 @@ var clay = new Clay(clayConfig, customClay);
 var weather = require('./weather');
 
 Pebble.addEventListener('ready', function () {
-  console.log('pixel-round pkjs ready');
+  console.log('Glitch pkjs ready');
   weather.updateWeather(false);
 });
 

@@ -6,7 +6,7 @@ Pebble SDK/tool/Python versions are pinned in `.pebble-sdk-version`, `.pebble-to
 
 ## Default: classic Pebble C SDK via the vendored skill
 
-New watchfaces (and `pixel-round`, being migrated) target the **classic
+New watchfaces (and `Glitch`, being migrated) target the **classic
 Pebble C SDK** (`main.c` + `Window`/`Layer`, no `"projectType": "moddable"`),
 not Alloy/Moddable. Use the vendored
 `.claude/skills/pebble-watchface/SKILL.md` skill for the full
@@ -25,7 +25,7 @@ It also means `health_service_*` (steps/heart rate) is directly callable
 from `main.c` — no FFI wall, unlike Alloy's mod-injection build (see issue
 #4's closing comment for why that wall exists).
 
-### Classic SDK gotchas found migrating pixel-round
+### Classic SDK gotchas found migrating Glitch
 
 Full write-ups (root cause, fix, how each was confirmed) are split by
 topic under `docs/gotchas/`. Summary below, grouped the same way.

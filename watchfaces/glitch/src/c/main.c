@@ -52,7 +52,7 @@
 // glyph pixels, so every effect here operates on the whole 2-character
 // string at once rather than per-row; the browser mockup that prototyped
 // this used its own bitmap glyphs specifically because that gave it
-// per-row access this font/API pair doesn't have (see the pixel-round
+// per-row access this font/API pair doesn't have (see the Glitch
 // gotcha docs on graphics_draw_text's other limits with this font).
 //
 // TIME_ANIM_STEP_COUNT counts timer *firings*, not total rendered frames --

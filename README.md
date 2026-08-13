@@ -72,6 +72,39 @@ under `pr-<number>/`, then linked in the comment as a
 which is required since this repo is private. Only `GITHUB_TOKEN` is
 involved; no extra credentials to provision.
 
+## Releasing
+
+Releases are per-watchface and driven by [`release-please`](https://github.com/googleapis/release-please)
+(`.github/workflows/release-please.yml`), configured via `release-please-config.json`
+and `.release-please-manifest.json`. On every push to `main`, it scans commits
+under each configured `watchfaces/<name>` path for Conventional Commits and
+keeps an up-to-date release PR open for any watchface with unreleased
+`feat`/`fix` commits — a watchface with no qualifying commits since its last
+release gets no PR and no release. Merging that PR:
+
+1. Bumps the watchface's `package.json` `version`, updates its `CHANGELOG.md`,
+   and tags the release as `<watchface-name>-v<version>` (e.g.
+   `glitch-v1.1.0`).
+2. Triggers `build-and-publish`, which builds the `.pbw`, attaches it to the
+   GitHub Release, and runs `pebble publish --non-interactive --is-published`
+   to push the same version live on the Pebble App Store — release and
+   publish happen together, with no separate manual step.
+
+`pebble publish` authenticates in CI via a Firebase credential stored in
+repo secrets (`PEBBLE_FIREBASE_ID_TOKEN`, `PEBBLE_FIREBASE_REFRESH_TOKEN`,
+`PEBBLE_FIREBASE_LOCAL_ID`) rather than the normal interactive-browser
+`pebble login` flow.
+
+### First publish for a new watchface
+
+The first time a given watchface is released, there's no existing App Store
+listing yet, so `pebble publish` creates one. That needs a description and
+category, read from that watchface's `package.json`: `pebble.appStoreDescription`
+(required) and `pebble.appStoreCategory` (one of `daily`, `tools`,
+`notifications`, `remotes`, `health`, `games`). App icons are optional — the
+App Store backend auto-generates them from the description if none are
+supplied. Set both fields before merging that watchface's first release PR.
+
 ## Adding a new watchface
 
 Scaffold with `pebble new-project --alloy <name>` inside `watchfaces/`, then

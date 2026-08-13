@@ -1,6 +1,6 @@
 # Bitmap fonts
 
-`pixel-round` renders time and date with a real bitmap typeface (currently
+`Glitch` renders time and date with a real bitmap typeface (currently
 Visitor TT1, `src/embeddedjs/assets/VisitorTT1.ttf`) via Pebble's
 `parseBMF`/`parseRLE` pipeline, following the pattern from
 [coredevices/alloy-watchface-tutorial](https://github.com/coredevices/alloy-watchface-tutorial)
@@ -82,13 +82,13 @@ could draw grayscale/anti-aliased bitmap fonts at all. Investigation (PR
 
 - Building `coredevices/alloy-watchface-tutorial`'s `part6` standalone
   works fine on `gabbro` — no crash, text renders correctly.
-- Wiring the same font-loading code into `pixel-round`'s `main.js` on top
+- Wiring the same font-loading code into `Glitch`'s `main.js` on top
   of the *old* `timeModule`/`dateModule`/`compositor`/`pixelGrid`/
   `glyphMap` module set made the emulator go unresponsive after install.
 - Trimming the manifest down to just `main.js` + the font code made the
   exact same font-loading code render fine again.
 
-So the crash was never a `gabbro` Poco limitation — it was `pixel-round`
+So the crash was never a `gabbro` Poco limitation — it was `Glitch`
 hitting the XS heap ceiling documented in the top-level `CLAUDE.md`
 ("already right up against the XS JS heap ceiling", 512 fixed slots, no
 `incremental` growth). Removing `pixelGrid.js`/`glyphMap.js`/

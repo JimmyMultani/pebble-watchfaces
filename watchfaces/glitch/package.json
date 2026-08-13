@@ -1,5 +1,5 @@
 {
-  "name": "pixel-round",
+  "name": "glitch",
   "author": "MakeAwesomeHappen",
   "version": "1.0.0",
   "keywords": [
@@ -10,7 +10,7 @@
     "@rebble/clay": "^1.0.10"
   },
   "pebble": {
-    "displayName": "pixel-round",
+    "displayName": "Glitch",
     "uuid": "97ddf99c-b8c7-4a9d-a106-dc9284535a73",
     "appStoreDescription": "A pixel-art watchface with dot-matrix digits and corner-bracket complications for weather, heart rate, steps, and battery.",
     "appStoreCategory": "daily",

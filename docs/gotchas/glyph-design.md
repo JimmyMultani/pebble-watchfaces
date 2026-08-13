@@ -1,6 +1,6 @@
 # Font/glyph design gotchas (classic SDK)
 
-Rasterization and redesign lessons from building `pixel-round`'s custom
+Rasterization and redesign lessons from building `Glitch`'s custom
 5x7-grid digits and alphabet. See also
 [font-resource-pipeline.md](font-resource-pipeline.md) for build/resource-
 level font issues.

@@ -7,13 +7,13 @@ font, as distinct from glyph *design* issues (see
 
 - **Custom font resources have a max glyph size** (`MAX_FONT_GLYPH_SIZE`,
   256–512 depending on platform) — a full-character-set TTF at a large
-  `pixelHeight` (e.g. 112px, used for `pixel-round`'s time digits) fails
+  `pixelHeight` (e.g. 112px, used for `Glitch`'s time digits) fails
   the build with `Exception: Glyph too large!` on whichever character
   happens to be widest. Fix: add `"characterRegex"` to the font resource
   entry to restrict it to only the characters actually used at that size
   (e.g. `"[0-9]"` for a digits-only display).
 - **A from-scratch font's `unitsPerEm` choice has real, non-obvious
-  consequences beyond glyph size.** `pixel-round`'s `PixelRound.ttf`
+  consequences beyond glyph size.** `Glitch`'s `PixelRound.ttf`
   (`scripts/build_font.py`) uses `unitsPerEm = 490` (7 rows × 70
   units/cell), with the glyph grid filling the entire em — this makes a
   font resource's `pixelHeight` equal the actual rendered glyph height in

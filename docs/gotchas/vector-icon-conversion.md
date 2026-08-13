@@ -1,7 +1,7 @@
 # Vector icon conversion gotchas (SVG → PDC)
 
 Converting `pebble-dev/iconography` weather SVGs to Pebble Draw Command
-(`.pdc`) resources for `pixel-round` (issue #40), via
+(`.pdc`) resources for `Glitch` (issue #40), via
 `.claude/skills/pebble-watchface/scripts/svg2pdc.py`.
 
 - **Runtime (non-precise) PDC strokes made adjacent shapes touch on-device.**

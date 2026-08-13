@@ -1,6 +1,6 @@
 # Adding a Clay config to a watchface
 
-Reference implementation: `watchfaces/pixel-round`.
+Reference implementation: `watchfaces/glitch`.
 
 ## 1. Add the dependency
 
@@ -72,7 +72,7 @@ same pass (e.g. `layer_set_hidden(...)`) — there's no analogue of Alloy's
 ### Historical note (Alloy/Moddable)
 
 This section covered `pebble/message`'s `Message` class and a `Map`-based
-settings store when `pixel-round` was an Alloy project — see the
+settings store when `Glitch` was an Alloy project — see the
 `CLAUDE.md` "Pebble Alloy / Moddable SDK gotchas" section (kept for
 historical reference) if a future watchface deliberately chooses Alloy.
 

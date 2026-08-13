@@ -12,7 +12,7 @@ wire format.
   setting `"8Bit"` didn't help. **Fix:** threshold every pixel to fully
   opaque (255,255,255,255) or fully transparent (0,0,0,0) before declaring
   it as a bitmap resource (hard cutoff at alpha ≥ 128, via Pillow). This
-  bit `pixel-round`'s weather icon sprite, originally built for the
+  bit `Glitch`'s weather icon sprite, originally built for the
   Alloy/Moddable `commodetto`/RLE pipeline, which has different alpha
   expectations, and carried its antialiased edges over unchanged.
 - **`package.json` `pebble` block changes need a `pebble clean` first, not

@@ -52,7 +52,7 @@
 // glyph pixels, so every effect here operates on the whole 2-character
 // string at once rather than per-row; the browser mockup that prototyped
 // this used its own bitmap glyphs specifically because that gave it
-// per-row access this font/API pair doesn't have (see the pixel-round
+// per-row access this font/API pair doesn't have (see the Glitch
 // gotcha docs on graphics_draw_text's other limits with this font).
 //
 // TIME_ANIM_STEP_COUNT counts timer *firings*, not total rendered frames --
@@ -81,15 +81,29 @@
 // command, unlike every scale/slide transition considered for the other
 // weather icons: the rays extend from collapsed-at-the-disc out to their
 // real resting length whenever the weather icon changes *to* sunny (see
-// inbox_received_callback). Every other weather icon still swaps instantly
-// until it gets its own dedicated per-icon animation (issue #58). Same
-// timer-firing budget/free-first-frame convention as HEART_PULSE_STEP_COUNT,
-// just a longer budget -- a grow-out/grow-in/grow-out bounce (see
-// WEATHER_RAY_GROW_PERCENT) reads better with more room to overshoot and
-// settle than a single grow would.
+// inbox_received_callback). The remaining weather icons still swap
+// instantly until they get their own dedicated animations (issue #58) --
+// see WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT below for the first of those.
+// Same timer-firing budget/free-first-frame convention as
+// HEART_PULSE_STEP_COUNT, just a longer budget -- a grow-out/grow-in/grow-
+// out bounce (see WEATHER_RAY_GROW_PERCENT) reads better with more room to
+// overshoot and settle than a single grow would.
 #define WEATHER_ICON_INDEX_SUNNY 0
 #define WEATHER_RAY_GROW_STEP_COUNT 5
 #define WEATHER_RAY_GROW_INTERVAL_MS 100
+// Partly-cloudy weather icon "rays shrink back as cloud scales in" --
+// weather-partly-cloudy.pdc's 4 real sun rays start overextended and
+// contract back to resting length on the same timeline that its cloud
+// (outline + a small shading detail line, see
+// WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL) scales up from a shrunk copy to full
+// size, anchored on the cloud's own bounding-box center. One shared step
+// drives both tables (see s_weather_partly_cloudy_anim_step) rather than
+// two independent animations, so the rays (receding) and the cloud
+// (arriving) always move together rather than competing for attention --
+// unlike sunny, where only the rays move.
+#define WEATHER_ICON_INDEX_PARTLY_CLOUDY 1
+#define WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT 5
+#define WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS 90
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -223,6 +237,15 @@ static bool s_heart_rate_initialized = false;
 // the first time real weather data confirms it.
 static int s_weather_ray_grow_step = -1;
 static AppTimer *s_weather_anim_timer = NULL;
+// -1 = at rest (draw_icon_in_rect leaves every ray/cloud point at native
+// rest geometry); 0..WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT-1 = mid-
+// animation, indexing WEATHER_PARTLY_CLOUDY_RAY_PERCENT /
+// WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT together -- one shared step drives
+// both tables since rays and cloud move on the same single-phase timeline
+// (see draw_icon_in_rect). Same disable/reset handling as the sunny grow
+// step above.
+static int s_weather_partly_cloudy_anim_step = -1;
+static AppTimer *s_weather_partly_cloudy_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -333,13 +356,120 @@ static int16_t weather_ray_grow_percent(void) {
 // pixel coordinates -- confirmed at runtime by reading back the sunny
 // icon's own untouched disc point (loaded value (10,6) reads back as
 // (76,44); 76 == 10*8-4, 44 == 6*8-4, matching svg2pdc.py's own
-// to_precise_coord/round((v-0.5)*8) exactly). WEATHER_SUNNY_RAYS is kept in
-// plain, human-readable pixel units for clarity; every point actually
-// written back via gdraw_command_set_point has to be converted through
-// this first, or it lands compressed near the icon's origin instead of
-// where it's supposed to be.
-static int16_t weather_sunny_precise_coord(int16_t whole_pixel) {
+// to_precise_coord/round((v-0.5)*8) exactly). Every weather-icon geometry
+// table below (sunny's and partly-cloudy's) is kept in plain, human-
+// readable pixel units for clarity; every point actually written back via
+// gdraw_command_set_point has to be converted through this first, or it
+// lands compressed near the icon's origin instead of where it's supposed
+// to be. Shared across icons since the encoding is a PDC pipeline property,
+// not something specific to any one icon's art.
+static int16_t weather_precise_coord(int16_t whole_pixel) {
   return (int16_t)(whole_pixel * 8 - 4);
+}
+
+// weather-partly-cloudy.pdc's 4 real sun rays (command indices 1, 2, 5, 6)
+// -- decoded directly from the .pdc's own point data. Command index 4 also
+// looks like a ray at first glance (a 2-point open stroke), but its first
+// point, (6,16), is an exact vertex of the cloud outline command (index 3)
+// itself, and its second point, (9,19), lands well inside the cloud's
+// body -- it's a shading/detail line drawn on the cloud, not a ray, so
+// it's grouped with the cloud geometry below instead (see
+// WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL).
+#define WEATHER_PARTLY_CLOUDY_RAY_COUNT 4
+static const uint8_t WEATHER_PARTLY_CLOUDY_RAY_COMMAND_IDX[WEATHER_PARTLY_CLOUDY_RAY_COUNT] = {
+  1, 2, 5, 6,
+};
+static const RayPoints WEATHER_PARTLY_CLOUDY_RAYS[WEATHER_PARTLY_CLOUDY_RAY_COUNT] = {
+  { {9, 3}, {7, 1} },
+  { {20, 3}, {22, 1} },
+  { {21, 8}, {24, 8} },
+  { {8, 8}, {5, 8} },
+};
+// Same svg2pdc.py point-order quirk as WEATHER_SUNNY_RAY_OUTER_IDX -- most
+// rays store outer at point index 0, but the right-hand ray (command index
+// 5) stores it at index 1.
+static const uint8_t WEATHER_PARTLY_CLOUDY_RAY_OUTER_IDX[WEATHER_PARTLY_CLOUDY_RAY_COUNT] = {
+  0, 0, 1, 0,
+};
+
+// weather-partly-cloudy.pdc's cloud outline (command index 3, 13 points,
+// closed) and its detail/shading line (command index 4, 2 points, see
+// WEATHER_PARTLY_CLOUDY_RAY_COUNT above) -- decoded directly from the
+// .pdc's own point data. Kept as constant rest geometry, never read back
+// from the live mutable command, for the same reason WEATHER_SUNNY_RAYS
+// keeps each ray's inner point untouched: computing every scaled point
+// from a fixed rest value, rather than from whatever the command's point
+// currently holds, is what keeps the icon's rest state exactly matching
+// the source art instead of drifting through repeated reads of an
+// already-mutated point.
+#define WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE_COMMAND_IDX 3
+#define WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE_COUNT 13
+static const GPoint WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE[WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE_COUNT] = {
+  {22, 24}, {24, 22}, {24, 18}, {22, 16}, {16, 16}, {13, 13}, {9, 13},
+  {6, 16}, {3, 16}, {1, 18}, {1, 22}, {3, 24}, {22, 24},
+};
+#define WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COMMAND_IDX 4
+#define WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COUNT 2
+static const GPoint WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL[WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COUNT] = {
+  {6, 16}, {9, 19},
+};
+// Rounded bounding-box center of the outline+detail points above --
+// (1,13)-(24,24) -> (12.5,18.5), rounded to a whole pixel -- the anchor
+// every cloud point scales toward/away from. The half-pixel rounding is
+// imperceptible at this icon's 25x25 size, so there's no need for the
+// fractional-pixel math a mathematically exact center would require.
+static const GPoint WEATHER_PARTLY_CLOUDY_CLOUD_ANCHOR = { 13, 19 };
+
+// Percent-extended (>100 overshoots past resting length) for each ray
+// step, and percent-of-full-size for the cloud scaling in over the same
+// steps -- see s_weather_partly_cloudy_anim_step. Rays start overextended
+// and settle down to rest; the cloud starts shrunk and grows up to rest,
+// on the same timeline, so both read as "coming to rest" simultaneously.
+// Neither table needs a final 100 entry -- same convention as
+// WEATHER_RAY_GROW_PERCENT/HEART_PULSE_SCALE_PERCENT, where the step
+// index reaching the table's own length is what triggers the implicit
+// rest value.
+static const int16_t WEATHER_PARTLY_CLOUDY_RAY_PERCENT[WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT] = {
+  150, 128, 112, 104, 101,
+};
+static const int16_t WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT[WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT] = {
+  30, 50, 70, 85, 95,
+};
+
+static int16_t weather_partly_cloudy_ray_percent(void) {
+  if (s_weather_partly_cloudy_anim_step < 0 ||
+      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
+    return 100;
+  }
+  return WEATHER_PARTLY_CLOUDY_RAY_PERCENT[s_weather_partly_cloudy_anim_step];
+}
+
+static int16_t weather_partly_cloudy_cloud_percent(void) {
+  if (s_weather_partly_cloudy_anim_step < 0 ||
+      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
+    return 100;
+  }
+  return WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT[s_weather_partly_cloudy_anim_step];
+}
+
+// Shared by both the cloud outline and its detail line (see
+// draw_icon_in_rect) -- the two commands' point counts differ (13 vs 2)
+// but the per-point scale-toward-WEATHER_PARTLY_CLOUDY_CLOUD_ANCHOR math is
+// identical, so it isn't duplicated per command.
+static void weather_partly_cloudy_scale_command(GDrawCommand *command,
+                                                 const GPoint *rest_points,
+                                                 int point_count,
+                                                 int16_t percent) {
+  if (!command) return;
+  GPoint anchor = WEATHER_PARTLY_CLOUDY_CLOUD_ANCHOR;
+  for (int i = 0; i < point_count; i++) {
+    GPoint rest = rest_points[i];
+    GPoint scaled = {
+      .x = weather_precise_coord((int16_t)(anchor.x + (rest.x - anchor.x) * percent / 100)),
+      .y = weather_precise_coord((int16_t)(anchor.y + (rest.y - anchor.y) * percent / 100)),
+    };
+    gdraw_command_set_point(command, i, scaled);
+  }
 }
 
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
@@ -402,13 +532,46 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
         GPoint inner = WEATHER_SUNNY_RAYS[i].inner;
         GPoint outer = WEATHER_SUNNY_RAYS[i].outer;
         GPoint grown = {
-          .x = weather_sunny_precise_coord(
+          .x = weather_precise_coord(
               (int16_t)(inner.x + (outer.x - inner.x) * percent / 100)),
-          .y = weather_sunny_precise_coord(
+          .y = weather_precise_coord(
               (int16_t)(inner.y + (outer.y - inner.y) * percent / 100)),
         };
         gdraw_command_set_point(ray, WEATHER_SUNNY_RAY_OUTER_IDX[i], grown);
       }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_PARTLY_CLOUDY]) {
+      // Unconditional every draw for the same reason sunny's ray block
+      // above is unconditional -- guarantees rays and cloud are both back
+      // at rest the instant the animation ends or gets reset, rather than
+      // only on whichever draw happened to be in flight when the step
+      // reset to -1.
+      int16_t ray_percent = weather_partly_cloudy_ray_percent();
+      int16_t cloud_percent = weather_partly_cloudy_cloud_percent();
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+
+      for (int i = 0; i < WEATHER_PARTLY_CLOUDY_RAY_COUNT; i++) {
+        GDrawCommand *ray = gdraw_command_list_get_command(
+            list, WEATHER_PARTLY_CLOUDY_RAY_COMMAND_IDX[i]);
+        if (!ray) continue;
+        GPoint inner = WEATHER_PARTLY_CLOUDY_RAYS[i].inner;
+        GPoint outer = WEATHER_PARTLY_CLOUDY_RAYS[i].outer;
+        GPoint grown = {
+          .x = weather_precise_coord(
+              (int16_t)(inner.x + (outer.x - inner.x) * ray_percent / 100)),
+          .y = weather_precise_coord(
+              (int16_t)(inner.y + (outer.y - inner.y) * ray_percent / 100)),
+        };
+        gdraw_command_set_point(ray, WEATHER_PARTLY_CLOUDY_RAY_OUTER_IDX[i], grown);
+      }
+
+      weather_partly_cloudy_scale_command(
+          gdraw_command_list_get_command(list, WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE_COMMAND_IDX),
+          WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE, WEATHER_PARTLY_CLOUDY_CLOUD_OUTLINE_COUNT,
+          cloud_percent);
+      weather_partly_cloudy_scale_command(
+          gdraw_command_list_get_command(list, WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COMMAND_IDX),
+          WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL, WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COUNT,
+          cloud_percent);
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
   }
@@ -936,15 +1099,45 @@ static void weather_anim_timer_callback(void *context) {
   }
 }
 
-// Only sunny has a dedicated animation so far -- see inbox_received_callback,
-// which calls this only when the incoming icon index differs from the
-// current one *and* the new one is WEATHER_ICON_INDEX_SUNNY. Every other
-// weather icon change still swaps instantly (issue #58's remaining icons).
+// Only sunny and partly-cloudy have dedicated animations so far -- see
+// inbox_received_callback, which calls this only when the incoming icon
+// index differs from the current one *and* the new one is
+// WEATHER_ICON_INDEX_SUNNY. The remaining weather icon changes still swap
+// instantly (issue #58's remaining icons).
 static void start_weather_ray_grow_animation() {
   if (!s_animations_enabled) return;
   s_weather_ray_grow_step = 0;
   if (!s_weather_anim_timer) {
     s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
+  }
+}
+
+// Mirrors weather_anim_timer_callback/start_weather_ray_grow_animation
+// above but for partly-cloudy's single shared step (see
+// s_weather_partly_cloudy_anim_step) -- its own dedicated AppTimer rather
+// than reusing sunny's, matching this repo's one-concern-one-timer
+// convention (compare the separate heart-pulse and time-glitch timers).
+static void weather_partly_cloudy_anim_timer_callback(void *context) {
+  s_weather_partly_cloudy_anim_timer = NULL;
+  if (s_weather_partly_cloudy_anim_step >= 0) s_weather_partly_cloudy_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_partly_cloudy_anim_step < 0 ||
+      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT;
+  if (s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
+    s_weather_partly_cloudy_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_partly_cloudy_anim_timer = app_timer_register(
+        WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_partly_cloudy_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_partly_cloudy_anim_step = 0;
+  if (!s_weather_partly_cloudy_anim_timer) {
+    s_weather_partly_cloudy_anim_timer = app_timer_register(
+        WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
   }
 }
 
@@ -1012,6 +1205,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_anim_timer = NULL;
       }
       s_weather_ray_grow_step = -1;
+      if (s_weather_partly_cloudy_anim_timer) {
+        app_timer_cancel(s_weather_partly_cloudy_anim_timer);
+        s_weather_partly_cloudy_anim_timer = NULL;
+      }
+      s_weather_partly_cloudy_anim_step = -1;
     }
   }
 
@@ -1024,13 +1222,16 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   if (icon_tuple) {
     int index = icon_tuple->value->int32;
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
-      // Only trigger sunny's grow-in on a genuine change, not on every
-      // redundant AppMessage sync that happens to resend the same index
-      // (e.g. request_weather_update's 30-minute poll re-confirming
+      // Only trigger an icon's own animation on a genuine change, not on
+      // every redundant AppMessage sync that happens to resend the same
+      // index (e.g. request_weather_update's 30-minute poll re-confirming
       // unchanged conditions) -- same reasoning as
       // update_heart_rate_data's own new_bpm != s_heart_rate_bpm check.
-      if (index != s_weather_icon_index && index == WEATHER_ICON_INDEX_SUNNY) {
+      bool icon_changed = index != s_weather_icon_index;
+      if (icon_changed && index == WEATHER_ICON_INDEX_SUNNY) {
         start_weather_ray_grow_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_PARTLY_CLOUDY) {
+        start_weather_partly_cloudy_animation();
       }
       s_weather_icon_index = index;
     }
@@ -1275,6 +1476,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_anim_timer) {
     app_timer_cancel(s_weather_anim_timer);
     s_weather_anim_timer = NULL;
+  }
+  if (s_weather_partly_cloudy_anim_timer) {
+    app_timer_cancel(s_weather_partly_cloudy_anim_timer);
+    s_weather_partly_cloudy_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

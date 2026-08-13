@@ -1,6 +1,6 @@
 # Layout math gotchas (classic SDK)
 
-Screen-geometry and positioning lessons from `pixel-round`'s complication
+Screen-geometry and positioning lessons from `Glitch`'s complication
 layout.
 
 - **A 4-5 character value in a narrow corner-bracket badge

@@ -153,6 +153,31 @@
 #define WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT 7
 #define WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS 90
 #define WEATHER_HEAVY_RAIN_ROW_B_DELAY 2
+// Light-snow weather icon -- same "fall from behind the cloud, staggered by
+// row" mechanic as light-rain/heavy-rain (see WEATHER_ICON_INDEX_LIGHT_RAIN
+// above), applied to weather-light-snow.pdc's 2 flake marks. Its cloud
+// silhouette and the gap to its falling elements are identical to both rain
+// icons' (bottom edge at y=12, flakes start at y=15), so the same fall
+// offset, percent table, row delay, and step count all carry over unchanged
+// (see WEATHER_LIGHT_SNOW_FLAKE_FALL_OFFSET_PX and
+// WEATHER_LIGHT_SNOW_FLAKE_FALL_PERCENT). Two real differences from the rain
+// icons: each flake is a "+" cross built from *two* commands (a vertical
+// stroke and a horizontal stroke sharing a center) that must translate
+// together as one rigid unit, not a single line (see
+// WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX); and since the cross has no lean
+// like heavy-rain's streaks, the vertical ease is paired with a small
+// horizontal sway (see WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX) so each flake
+// wanders down instead of dropping in a straight line, landing centered on
+// its resting mark by the time it settles. Rows are grouped one flake per
+// row by the icon's own layout: the upper flake (closer to the cloud) falls
+// first, the lower flake falls WEATHER_LIGHT_SNOW_ROW_B_DELAY steps later.
+// Same command-order reorder (flakes first, cloud/detail last -- see
+// resources/images/THIRD_PARTY_NOTICES.md) for genuine occlusion while a
+// flake is still tucked up inside the cloud's silhouette.
+#define WEATHER_ICON_INDEX_LIGHT_SNOW 6
+#define WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT 7
+#define WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS 90
+#define WEATHER_LIGHT_SNOW_ROW_B_DELAY 2
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -308,6 +333,11 @@ static AppTimer *s_weather_light_rain_anim_timer = NULL;
 // step from this single counter the same way.
 static int s_weather_heavy_rain_anim_step = -1;
 static AppTimer *s_weather_heavy_rain_anim_timer = NULL;
+// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
+// see weather_light_snow_flake_state, which derives each row's own local
+// step from this single counter the same way.
+static int s_weather_light_snow_anim_step = -1;
+static AppTimer *s_weather_light_snow_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -677,6 +707,99 @@ static void weather_heavy_rain_streak_state(int streak_index, bool *visible, int
   *percent = WEATHER_HEAVY_RAIN_STREAK_FALL_PERCENT[local_step - 1];
 }
 
+// weather-light-snow.pdc's 2 flakes, each a "+" cross built from two
+// independent line commands (one vertical stroke, one horizontal stroke
+// sharing a center) -- now command indices 0-3 after the same byte-level
+// reorder used on weather-light-rain.pdc/weather-heavy-rain.pdc (see
+// resources/images/THIRD_PARTY_NOTICES.md); the cloud outline moved to
+// index 4 and its shading detail line to index 5, neither touched here.
+// Unlike WEATHER_LIGHT_RAIN_DROPS/WEATHER_HEAVY_RAIN_STREAKS, where each
+// falling element is exactly one command,
+// WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX stores two command indices per
+// flake, and both must move together as a single rigid unit. Geometry
+// decoded directly from the .pdc's own point data; each line's two points
+// are stored in the same order as gdraw_command_set_point's own point
+// index (0, 1), not an inner/outer convention -- unlike the rain drops/
+// streaks, neither line has a "toward the cloud" end. Flake 0 (upper,
+// closer to the cloud, y15-19) is row A; flake 1 (lower, y20-24) is row B
+// -- the icon's own layout, not an arbitrary split, same as
+// WEATHER_LIGHT_RAIN_DROP_IS_ROW_B.
+#define WEATHER_LIGHT_SNOW_FLAKE_COUNT 2
+static const uint8_t WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX[WEATHER_LIGHT_SNOW_FLAKE_COUNT][2] = {
+  {0, 1},
+  {2, 3},
+};
+typedef struct {
+  GPoint p0;
+  GPoint p1;
+} LinePoints;
+static const LinePoints WEATHER_LIGHT_SNOW_FLAKE_LINES[WEATHER_LIGHT_SNOW_FLAKE_COUNT][2] = {
+  { // flake 0, centered (5,17)
+    { {5, 19}, {5, 15} },
+    { {3, 17}, {7, 17} },
+  },
+  { // flake 1, centered (11,22)
+    { {11, 24}, {11, 20} },
+    { {9, 22}, {13, 22} },
+  },
+};
+// true for the lower flake (flake 1) -- see WEATHER_LIGHT_SNOW_ROW_B_DELAY.
+static const bool WEATHER_LIGHT_SNOW_FLAKE_IS_ROW_B[WEATHER_LIGHT_SNOW_FLAKE_COUNT] = {
+  false, true,
+};
+
+// How far above its resting spot (whole pixels) a flake starts, tucked up
+// inside the cloud's silhouette -- same 3px cloud-to-flake gap and same 8px
+// tuck depth as WEATHER_LIGHT_RAIN_DROP_FALL_OFFSET_PX.
+#define WEATHER_LIGHT_SNOW_FLAKE_FALL_OFFSET_PX 8
+// Same direct-ease-to-rest shape as WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT.
+#define WEATHER_LIGHT_SNOW_FLAKE_FALL_STEP_COUNT 3
+static const int16_t WEATHER_LIGHT_SNOW_FLAKE_FALL_PERCENT[WEATHER_LIGHT_SNOW_FLAKE_FALL_STEP_COUNT] = {
+  45, 75, 92,
+};
+// Horizontal sway applied alongside the vertical ease above, indexed by the
+// same row-local step (1-based, same indices as
+// WEATHER_LIGHT_SNOW_FLAKE_FALL_PERCENT) -- a single soft drift left then
+// back right, not proportional to the vertical percent the way shift_y is,
+// just a fixed per-step swing that returns to 0 by the last falling step.
+// This is the one thing that isn't a straight port of the rain mechanic:
+// unlike heavy-rain's streaks, a "+" cross has no lean to travel along, so
+// the extra motion is a wander instead of a diagonal line.
+static const int16_t WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[WEATHER_LIGHT_SNOW_FLAKE_FALL_STEP_COUNT] = {
+  -1, 1, 0,
+};
+
+// Mirrors weather_light_rain_drop_state, plus a sway_px out-param read
+// straight from WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX at the same row-local step
+// used for percent -- 0 whenever the flake isn't actively falling (hidden
+// or at rest), same as percent's own hidden/rest handling.
+static void weather_light_snow_flake_state(
+    int flake_index, bool *visible, int16_t *percent, int16_t *sway_px) {
+  if (s_weather_light_snow_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    *sway_px = 0;
+    return;
+  }
+  int local_step = s_weather_light_snow_anim_step -
+      (WEATHER_LIGHT_SNOW_FLAKE_IS_ROW_B[flake_index] ? WEATHER_LIGHT_SNOW_ROW_B_DELAY : 0);
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    *sway_px = 0;
+    return;
+  }
+  if (local_step > WEATHER_LIGHT_SNOW_FLAKE_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    *sway_px = 0;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_LIGHT_SNOW_FLAKE_FALL_PERCENT[local_step - 1];
+  *sway_px = WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[local_step - 1];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -846,6 +969,43 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
         };
         gdraw_command_set_point(streak, /*inner point index=*/1, shifted_inner);
         gdraw_command_set_point(streak, /*outer point index=*/0, shifted_outer);
+      }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_LIGHT_SNOW]) {
+      // Mirrors the light-rain/heavy-rain blocks above (same unconditional-
+      // every-draw reasoning, same stroke-color hide trick, same rigid
+      // translate), with two differences: each flake is TWO commands (a
+      // "+" cross's vertical and horizontal strokes, see
+      // WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX) that must move together as
+      // one rigid unit, and the vertical ease is paired with a small
+      // horizontal sway (see WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX) so the
+      // flake wanders down instead of dropping in a straight line.
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      for (int i = 0; i < WEATHER_LIGHT_SNOW_FLAKE_COUNT; i++) {
+        bool visible;
+        int16_t percent;
+        int16_t sway_px;
+        weather_light_snow_flake_state(i, &visible, &percent, &sway_px);
+        int16_t shift_y =
+            -(int16_t)(WEATHER_LIGHT_SNOW_FLAKE_FALL_OFFSET_PX * (100 - percent) / 100);
+        for (int line = 0; line < 2; line++) {
+          GDrawCommand *cmd = gdraw_command_list_get_command(
+              list, WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX[i][line]);
+          if (!cmd) continue;
+          gdraw_command_set_stroke_color(cmd, visible ? s_color_text : GColorClear);
+          if (!visible) continue;
+          GPoint p0 = WEATHER_LIGHT_SNOW_FLAKE_LINES[i][line].p0;
+          GPoint p1 = WEATHER_LIGHT_SNOW_FLAKE_LINES[i][line].p1;
+          GPoint shifted_p0 = {
+            .x = weather_precise_coord((int16_t)(p0.x + sway_px)),
+            .y = weather_precise_coord((int16_t)(p0.y + shift_y)),
+          };
+          GPoint shifted_p1 = {
+            .x = weather_precise_coord((int16_t)(p1.x + sway_px)),
+            .y = weather_precise_coord((int16_t)(p1.y + shift_y)),
+          };
+          gdraw_command_set_point(cmd, 0, shifted_p0);
+          gdraw_command_set_point(cmd, 1, shifted_p1);
+        }
       }
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
@@ -1474,6 +1634,34 @@ static void start_weather_heavy_rain_animation() {
   }
 }
 
+// Mirrors weather_light_rain_anim_timer_callback/
+// start_weather_light_rain_animation above -- its own dedicated AppTimer,
+// same one-concern-one-timer convention -- despite driving two rows' worth
+// of flakes off the single shared step (see weather_light_snow_flake_state).
+static void weather_light_snow_anim_timer_callback(void *context) {
+  s_weather_light_snow_anim_timer = NULL;
+  if (s_weather_light_snow_anim_step >= 0) s_weather_light_snow_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_light_snow_anim_step < 0 ||
+      s_weather_light_snow_anim_step >= WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT;
+  if (s_weather_light_snow_anim_step >= WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT) {
+    s_weather_light_snow_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_light_snow_anim_timer = app_timer_register(
+        WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_light_snow_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_light_snow_anim_step = 0;
+  if (!s_weather_light_snow_anim_timer) {
+    s_weather_light_snow_anim_timer = app_timer_register(
+        WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -1553,6 +1741,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_heavy_rain_anim_timer = NULL;
       }
       s_weather_heavy_rain_anim_step = -1;
+      if (s_weather_light_snow_anim_timer) {
+        app_timer_cancel(s_weather_light_snow_anim_timer);
+        s_weather_light_snow_anim_timer = NULL;
+      }
+      s_weather_light_snow_anim_step = -1;
     }
   }
 
@@ -1579,6 +1772,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_light_rain_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_RAIN) {
         start_weather_heavy_rain_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_SNOW) {
+        start_weather_light_snow_animation();
       }
       s_weather_icon_index = index;
     }
@@ -1835,6 +2030,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_heavy_rain_anim_timer) {
     app_timer_cancel(s_weather_heavy_rain_anim_timer);
     s_weather_heavy_rain_anim_timer = NULL;
+  }
+  if (s_weather_light_snow_anim_timer) {
+    app_timer_cancel(s_weather_light_snow_anim_timer);
+    s_weather_light_snow_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

@@ -104,6 +104,32 @@
 #define WEATHER_ICON_INDEX_PARTLY_CLOUDY 1
 #define WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT 5
 #define WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS 90
+// Light-rain weather icon "drops fall from behind the cloud, staggered by
+// row" -- weather-light-rain.pdc's 4 free-floating drop commands (see
+// WEATHER_LIGHT_RAIN_DROPS) split into two rows by the icon's own geometry:
+// the near row (closer to the cloud) and the far row (lower, farther out).
+// Each drop is a rigid segment that translates straight down from a
+// position tucked up inside the cloud's silhouette to its real resting
+// spot (no length change, no overshoot) -- and it's genuinely covered by
+// the cloud while overlapping it, not just positioned there: this icon's
+// .pdc command order was swapped (drops first, cloud outline/detail last
+// -- see resources/images/THIRD_PARTY_NOTICES.md for the byte-level
+// reorder, same technique already used on heart-icon.pdc) so the cloud
+// paints over the drops in the region they share, the same way Pebble's
+// GDrawCommandImage always draws its command list in order with no
+// separate z-index. Stroke color still swaps to GColorClear (same trick
+// draw_icon_in_rect uses for the heart icon's pulse stroke) for the very
+// first hidden frame, before any on-screen position exists yet to be
+// covered by anything. The near row starts moving on the free first
+// frame's *next* firing and falls straight to rest; the far row stays
+// tucked behind the cloud WEATHER_LIGHT_RAIN_ROW_B_DELAY steps longer,
+// then falls the same way -- one shared step counter/timer drives both
+// rows (each row's own local step is just the shared step minus its
+// delay), matching the one-concern-one-timer convention.
+#define WEATHER_ICON_INDEX_LIGHT_RAIN 4
+#define WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT 7
+#define WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS 90
+#define WEATHER_LIGHT_RAIN_ROW_B_DELAY 2
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -246,6 +272,14 @@ static AppTimer *s_weather_anim_timer = NULL;
 // step above.
 static int s_weather_partly_cloudy_anim_step = -1;
 static AppTimer *s_weather_partly_cloudy_anim_timer = NULL;
+// -1 = at rest (draw_icon_in_rect leaves every drop visible at native rest
+// length); 0..WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT-1 = mid-animation, shared
+// by both drop rows -- see weather_light_rain_drop_state, which derives
+// each row's own local step (and therefore its hidden/visible/percent
+// state) from this single counter. Same disable/reset handling as the
+// steps above.
+static int s_weather_light_rain_anim_step = -1;
+static AppTimer *s_weather_light_rain_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -472,6 +506,80 @@ static void weather_partly_cloudy_scale_command(GDrawCommand *command,
   }
 }
 
+// weather-light-rain.pdc's 4 free-floating drop commands -- now command
+// indices 0-3 after the byte-level reorder (see
+// resources/images/THIRD_PARTY_NOTICES.md); the cloud outline moved to
+// index 4 and its shading detail line (attached to a cloud vertex, same
+// role as WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL) to index 5 -- neither is
+// touched here. Geometry decoded directly from the .pdc's own point data
+// and unaffected by the reorder. Each drop's outer (away from the cloud,
+// larger y) point is always stored at point index 0 and its inner (near
+// the cloud, smaller y) point at index 1 -- unlike
+// WEATHER_SUNNY_RAY_OUTER_IDX/WEATHER_PARTLY_CLOUDY_RAY_OUTER_IDX,
+// svg2pdc.py happened to keep this order consistent across all 4 drops, so
+// no per-drop index table is needed. Drops 0-1 are the near row (sits
+// right at the cloud's edge, y15-18); drops 2-3 are the far row (lower and
+// farther out, y18-24) -- the icon's own layout, not an arbitrary split
+// (see WEATHER_LIGHT_RAIN_ROW_B_DELAY).
+#define WEATHER_LIGHT_RAIN_DROP_COUNT 4
+static const uint8_t WEATHER_LIGHT_RAIN_DROP_COMMAND_IDX[WEATHER_LIGHT_RAIN_DROP_COUNT] = {
+  0, 1, 2, 3,
+};
+static const RayPoints WEATHER_LIGHT_RAIN_DROPS[WEATHER_LIGHT_RAIN_DROP_COUNT] = {
+  { {14, 15}, {14, 18} },
+  { {4, 15}, {4, 18} },
+  { {9, 18}, {9, 21} },
+  { {4, 21}, {4, 24} },
+};
+// true for the far row (drops 2-3) -- see WEATHER_LIGHT_RAIN_ROW_B_DELAY.
+static const bool WEATHER_LIGHT_RAIN_DROP_IS_ROW_B[WEATHER_LIGHT_RAIN_DROP_COUNT] = {
+  false, false, true, true,
+};
+
+// How far above its resting spot (whole pixels) a drop starts, tucked up
+// inside the cloud's silhouette -- see WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT
+// below for how that offset closes to 0 as the drop falls.
+#define WEATHER_LIGHT_RAIN_DROP_FALL_OFFSET_PX 8
+// Percent of the fall distance covered for each row-local step once a drop
+// has started falling (step 0 is the hidden step, handled separately below
+// -- see weather_light_rain_drop_state) -- a direct ease toward rest, no
+// overshoot (unlike WEATHER_RAY_GROW_PERCENT's bounce): this drop is
+// translating out from behind the cloud, not growing, so it just needs to
+// land cleanly.
+#define WEATHER_LIGHT_RAIN_DROP_FALL_STEP_COUNT 3
+static const int16_t WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[WEATHER_LIGHT_RAIN_DROP_FALL_STEP_COUNT] = {
+  45, 75, 92,
+};
+
+// Derives one drop's hidden/visible state and fall-progress percent (0 =
+// still at its starting offset behind the cloud, 100 = at rest) from the
+// single shared s_weather_light_rain_anim_step counter -- row B's local
+// step is just the shared step minus its delay, so both rows run the
+// exact same hidden -> fall -> rest sequence, just offset in time. At rest
+// (s_weather_light_rain_anim_step == -1) every drop is simply visible at
+// its resting position, same as every other weather icon's idle state.
+static void weather_light_rain_drop_state(int drop_index, bool *visible, int16_t *percent) {
+  if (s_weather_light_rain_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  int local_step = s_weather_light_rain_anim_step -
+      (WEATHER_LIGHT_RAIN_DROP_IS_ROW_B[drop_index] ? WEATHER_LIGHT_RAIN_ROW_B_DELAY : 0);
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    return;
+  }
+  if (local_step > WEATHER_LIGHT_RAIN_DROP_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[local_step - 1];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -572,6 +680,43 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
           gdraw_command_list_get_command(list, WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COMMAND_IDX),
           WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL, WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL_COUNT,
           cloud_percent);
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_LIGHT_RAIN]) {
+      // Unconditional every draw for the same reason as every other
+      // weather icon's animation block above -- guarantees every drop is
+      // back at rest (visible, resting position) the instant the
+      // animation ends or gets reset, and guarantees the stroke color
+      // toggle below survives a theme change (retint_icons resets every
+      // command's stroke unconditionally -- see the heart pulse-stroke
+      // comment in this function for why that toggle has to be reasserted
+      // on every draw rather than only when the animation starts/stops).
+      // Both points of each drop move together (a rigid translate, not a
+      // length change) -- unlike sunny/partly-cloudy's rays, where only
+      // the outer point ever moves and the inner point anchors the ray to
+      // the disc/cloud.
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      for (int i = 0; i < WEATHER_LIGHT_RAIN_DROP_COUNT; i++) {
+        GDrawCommand *drop = gdraw_command_list_get_command(
+            list, WEATHER_LIGHT_RAIN_DROP_COMMAND_IDX[i]);
+        if (!drop) continue;
+        bool visible;
+        int16_t percent;
+        weather_light_rain_drop_state(i, &visible, &percent);
+        gdraw_command_set_stroke_color(drop, visible ? s_color_text : GColorClear);
+        if (!visible) continue;
+        int16_t shift_y = -(int16_t)(WEATHER_LIGHT_RAIN_DROP_FALL_OFFSET_PX * (100 - percent) / 100);
+        GPoint inner = WEATHER_LIGHT_RAIN_DROPS[i].inner;
+        GPoint outer = WEATHER_LIGHT_RAIN_DROPS[i].outer;
+        GPoint shifted_inner = {
+          .x = weather_precise_coord(inner.x),
+          .y = weather_precise_coord((int16_t)(inner.y + shift_y)),
+        };
+        GPoint shifted_outer = {
+          .x = weather_precise_coord(outer.x),
+          .y = weather_precise_coord((int16_t)(outer.y + shift_y)),
+        };
+        gdraw_command_set_point(drop, /*inner point index=*/1, shifted_inner);
+        gdraw_command_set_point(drop, /*outer point index=*/0, shifted_outer);
+      }
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
   }
@@ -1099,9 +1244,9 @@ static void weather_anim_timer_callback(void *context) {
   }
 }
 
-// Only sunny and partly-cloudy have dedicated animations so far -- see
-// inbox_received_callback, which calls this only when the incoming icon
-// index differs from the current one *and* the new one is
+// Only sunny, partly-cloudy, and light-rain have dedicated animations so
+// far -- see inbox_received_callback, which calls this only when the
+// incoming icon index differs from the current one *and* the new one is
 // WEATHER_ICON_INDEX_SUNNY. The remaining weather icon changes still swap
 // instantly (issue #58's remaining icons).
 static void start_weather_ray_grow_animation() {
@@ -1138,6 +1283,35 @@ static void start_weather_partly_cloudy_animation() {
   if (!s_weather_partly_cloudy_anim_timer) {
     s_weather_partly_cloudy_anim_timer = app_timer_register(
         WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
+  }
+}
+
+// Mirrors weather_partly_cloudy_anim_timer_callback/
+// start_weather_partly_cloudy_animation above -- its own dedicated
+// AppTimer, same one-concern-one-timer convention -- despite driving two
+// rows' worth of drops off the single shared step (see
+// weather_light_rain_drop_state).
+static void weather_light_rain_anim_timer_callback(void *context) {
+  s_weather_light_rain_anim_timer = NULL;
+  if (s_weather_light_rain_anim_step >= 0) s_weather_light_rain_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_light_rain_anim_step < 0 ||
+      s_weather_light_rain_anim_step >= WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT;
+  if (s_weather_light_rain_anim_step >= WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT) {
+    s_weather_light_rain_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_light_rain_anim_timer = app_timer_register(
+        WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_light_rain_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_light_rain_anim_step = 0;
+  if (!s_weather_light_rain_anim_timer) {
+    s_weather_light_rain_anim_timer = app_timer_register(
+        WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
   }
 }
 
@@ -1210,6 +1384,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_partly_cloudy_anim_timer = NULL;
       }
       s_weather_partly_cloudy_anim_step = -1;
+      if (s_weather_light_rain_anim_timer) {
+        app_timer_cancel(s_weather_light_rain_anim_timer);
+        s_weather_light_rain_anim_timer = NULL;
+      }
+      s_weather_light_rain_anim_step = -1;
     }
   }
 
@@ -1232,6 +1411,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_ray_grow_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_PARTLY_CLOUDY) {
         start_weather_partly_cloudy_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_RAIN) {
+        start_weather_light_rain_animation();
       }
       s_weather_icon_index = index;
     }
@@ -1480,6 +1661,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_partly_cloudy_anim_timer) {
     app_timer_cancel(s_weather_partly_cloudy_anim_timer);
     s_weather_partly_cloudy_anim_timer = NULL;
+  }
+  if (s_weather_light_rain_anim_timer) {
+    app_timer_cancel(s_weather_light_rain_anim_timer);
+    s_weather_light_rain_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

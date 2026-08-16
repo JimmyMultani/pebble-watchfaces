@@ -195,6 +195,29 @@
 #define WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS 90
 #define WEATHER_HEAVY_SNOW_ROW_B_DELAY 2
 #define WEATHER_HEAVY_SNOW_ROW_C_DELAY 4
+// Cloudy weather icon "lobes drift in from opposite corners" -- unlike
+// every other weather icon animated so far, weather-cloudy.pdc has nothing
+// falling past a cloud: it's just two overlapping closed cloud silhouettes,
+// a smaller back lobe (upper-right) and a larger front lobe (lower-left),
+// each with its own small detail line baked on (see
+// WEATHER_CLOUDY_BACK_OUTLINE/WEATHER_CLOUDY_FRONT_OUTLINE). The two lobes
+// never share a y-range even mid-animation, so unlike the rain/snow icons
+// there's no draw-order reorder needed for occlusion (see
+// resources/images/THIRD_PARTY_NOTICES.md, which doesn't list
+// weather-cloudy.pdc for that reason). Same fall-in percent table as the
+// rain icons (WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT, reused directly, same
+// convention as heavy-snow reusing light-snow's tables) and the same
+// max-delay+fall-steps+2 step-count formula, but applied along a diagonal
+// instead of straight down: the back lobe starts offset up-and-right of
+// its resting spot and the front lobe starts offset down-and-left, each
+// closing that offset to 0 as it "arrives" -- reading as two cloud masses
+// rolling in from opposite directions to merge, back lobe leading, front
+// lobe starting WEATHER_CLOUDY_LOBE_B_DELAY steps behind.
+#define WEATHER_ICON_INDEX_CLOUDY 2
+#define WEATHER_CLOUDY_ANIM_STEP_COUNT 7
+#define WEATHER_CLOUDY_ANIM_INTERVAL_MS 90
+#define WEATHER_CLOUDY_LOBE_B_DELAY 2
+#define WEATHER_CLOUDY_LOBE_DRIFT_OFFSET_PX 5
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -357,6 +380,11 @@ static int s_weather_light_snow_anim_step = -1;
 static AppTimer *s_weather_light_snow_anim_timer = NULL;
 static int s_weather_heavy_snow_anim_step = -1;
 static AppTimer *s_weather_heavy_snow_anim_timer = NULL;
+// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
+// see weather_cloudy_lobe_state, which derives each lobe's own local step
+// from this single counter the same way.
+static int s_weather_cloudy_anim_step = -1;
+static AppTimer *s_weather_cloudy_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -887,6 +915,111 @@ static void weather_heavy_snow_flake_state(
   *sway_px = WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[local_step - 1];
 }
 
+// weather-cloudy.pdc's two cloud lobes -- command 0 is the front (larger,
+// lower-left) lobe's outline (14 points, closed -- one consecutive
+// duplicate point at (6,17), preserved exactly rather than deduped, since
+// it's harmless and keeping the array a direct transcription of the .pdc's
+// own point data is what keeps rest geometry trustworthy) with command 3
+// its detail line; command 1 is the back (smaller, upper-right) lobe's
+// outline (13 points, closed) with command 2 its detail line. Decoded
+// directly from the .pdc's own point data, same convention as every other
+// weather icon's geometry table. Front lobe spans y13-24, back lobe spans
+// y1-10 -- the same 3px gap convention as the rain/snow icons' cloud-to-
+// falling-element gap, just between the two lobes themselves here.
+#define WEATHER_CLOUDY_FRONT_OUTLINE_COMMAND_IDX 0
+#define WEATHER_CLOUDY_FRONT_OUTLINE_COUNT 14
+#define WEATHER_CLOUDY_FRONT_DETAIL_COMMAND_IDX 3
+#define WEATHER_CLOUDY_BACK_OUTLINE_COMMAND_IDX 1
+#define WEATHER_CLOUDY_BACK_OUTLINE_COUNT 13
+#define WEATHER_CLOUDY_BACK_DETAIL_COMMAND_IDX 2
+static const GPoint WEATHER_CLOUDY_FRONT_OUTLINE[WEATHER_CLOUDY_FRONT_OUTLINE_COUNT] = {
+  {22, 24}, {24, 22}, {24, 19}, {21, 16}, {17, 16}, {14, 13}, {10, 13},
+  {6, 17}, {6, 17}, {3, 17}, {1, 19}, {1, 22}, {3, 24}, {22, 24},
+};
+static const GPoint WEATHER_CLOUDY_FRONT_DETAIL[2] = {
+  {6, 17}, {8, 19},
+};
+static const GPoint WEATHER_CLOUDY_BACK_OUTLINE[WEATHER_CLOUDY_BACK_OUTLINE_COUNT] = {
+  {9, 10}, {7, 8}, {7, 5}, {9, 3}, {13, 3}, {15, 1}, {18, 1},
+  {20, 3}, {22, 3}, {24, 5}, {24, 8}, {22, 10}, {9, 10},
+};
+static const GPoint WEATHER_CLOUDY_BACK_DETAIL[2] = {
+  {20, 3}, {18, 5},
+};
+
+// Derives one lobe's hidden/visible state and drift-progress percent (0 =
+// still at its starting offset corner, 100 = at rest) from the single
+// shared s_weather_cloudy_anim_step counter -- mirrors
+// weather_light_rain_drop_state exactly, just with the front lobe delayed
+// behind the back lobe instead of a row-B boolean.
+static void weather_cloudy_lobe_state(bool is_front, bool *visible, int16_t *percent) {
+  if (s_weather_cloudy_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  int local_step = s_weather_cloudy_anim_step - (is_front ? WEATHER_CLOUDY_LOBE_B_DELAY : 0);
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    return;
+  }
+  if (local_step > WEATHER_LIGHT_RAIN_DROP_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[local_step - 1];
+}
+
+// Moves one lobe's outline + detail line together as a rigid group, diagonally
+// in from offset_sign's corner toward rest (offset_sign +1 = back lobe,
+// starts up-and-right; -1 = front lobe, starts down-and-left -- see
+// WEATHER_CLOUDY_LOBE_DRIFT_OFFSET_PX). Unlike the rain/snow icons' open-
+// stroke falling elements, these are filled closed shapes, so hiding one
+// needs both fill and stroke cleared, not just stroke -- and the fill/
+// stroke colors used when visible have to match retint_icons' own choice
+// (background for a closed shape's fill, text for stroke), not
+// s_color_text for both, or the lobe would render as a solid blob instead
+// of an outlined cloud.
+static void weather_cloudy_draw_lobe(GDrawCommand *outline, GDrawCommand *detail,
+                                      const GPoint *rest_outline, int outline_count,
+                                      const GPoint *rest_detail,
+                                      bool visible, int16_t percent, int16_t offset_sign) {
+  if (outline) {
+    gdraw_command_set_fill_color(outline, visible ? s_color_background : GColorClear);
+    gdraw_command_set_stroke_color(outline, visible ? s_color_text : GColorClear);
+  }
+  if (detail) {
+    gdraw_command_set_stroke_color(detail, visible ? s_color_text : GColorClear);
+  }
+  if (!visible) return;
+  int16_t shift = (int16_t)(WEATHER_CLOUDY_LOBE_DRIFT_OFFSET_PX * (100 - percent) / 100);
+  int16_t shift_x = (int16_t)(offset_sign * shift);
+  int16_t shift_y = (int16_t)(-offset_sign * shift);
+  if (outline) {
+    for (int i = 0; i < outline_count; i++) {
+      GPoint p = rest_outline[i];
+      GPoint shifted = {
+        .x = weather_precise_coord((int16_t)(p.x + shift_x)),
+        .y = weather_precise_coord((int16_t)(p.y + shift_y)),
+      };
+      gdraw_command_set_point(outline, i, shifted);
+    }
+  }
+  if (detail) {
+    for (int i = 0; i < 2; i++) {
+      GPoint p = rest_detail[i];
+      GPoint shifted = {
+        .x = weather_precise_coord((int16_t)(p.x + shift_x)),
+        .y = weather_precise_coord((int16_t)(p.y + shift_y)),
+      };
+      gdraw_command_set_point(detail, i, shifted);
+    }
+  }
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -1127,6 +1260,27 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
           gdraw_command_set_point(cmd, 1, shifted_p1);
         }
       }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_CLOUDY]) {
+      // Unlike every other weather icon's animation block above, there's no
+      // falling element here -- both lobes *are* the whole icon, and each
+      // is a rigid outline+detail group rather than a single line, so the
+      // per-lobe work is delegated to weather_cloudy_draw_lobe rather than
+      // inlined the way the rain/snow blocks above are.
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      bool back_visible, front_visible;
+      int16_t back_percent, front_percent;
+      weather_cloudy_lobe_state(/*is_front=*/false, &back_visible, &back_percent);
+      weather_cloudy_lobe_state(/*is_front=*/true, &front_visible, &front_percent);
+      weather_cloudy_draw_lobe(
+          gdraw_command_list_get_command(list, WEATHER_CLOUDY_BACK_OUTLINE_COMMAND_IDX),
+          gdraw_command_list_get_command(list, WEATHER_CLOUDY_BACK_DETAIL_COMMAND_IDX),
+          WEATHER_CLOUDY_BACK_OUTLINE, WEATHER_CLOUDY_BACK_OUTLINE_COUNT,
+          WEATHER_CLOUDY_BACK_DETAIL, back_visible, back_percent, /*offset_sign=*/1);
+      weather_cloudy_draw_lobe(
+          gdraw_command_list_get_command(list, WEATHER_CLOUDY_FRONT_OUTLINE_COMMAND_IDX),
+          gdraw_command_list_get_command(list, WEATHER_CLOUDY_FRONT_DETAIL_COMMAND_IDX),
+          WEATHER_CLOUDY_FRONT_OUTLINE, WEATHER_CLOUDY_FRONT_OUTLINE_COUNT,
+          WEATHER_CLOUDY_FRONT_DETAIL, front_visible, front_percent, /*offset_sign=*/-1);
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
   }
@@ -1811,6 +1965,34 @@ static void start_weather_heavy_snow_animation() {
   }
 }
 
+// Mirrors weather_heavy_snow_anim_timer_callback/
+// start_weather_heavy_snow_animation above -- its own dedicated AppTimer,
+// same one-concern-one-timer convention, despite driving both lobes off the
+// single shared step (see weather_cloudy_lobe_state).
+static void weather_cloudy_anim_timer_callback(void *context) {
+  s_weather_cloudy_anim_timer = NULL;
+  if (s_weather_cloudy_anim_step >= 0) s_weather_cloudy_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_cloudy_anim_step < 0 ||
+      s_weather_cloudy_anim_step >= WEATHER_CLOUDY_ANIM_STEP_COUNT;
+  if (s_weather_cloudy_anim_step >= WEATHER_CLOUDY_ANIM_STEP_COUNT) {
+    s_weather_cloudy_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_cloudy_anim_timer = app_timer_register(
+        WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_cloudy_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_cloudy_anim_step = 0;
+  if (!s_weather_cloudy_anim_timer) {
+    s_weather_cloudy_anim_timer = app_timer_register(
+        WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -1900,6 +2082,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_heavy_snow_anim_timer = NULL;
       }
       s_weather_heavy_snow_anim_step = -1;
+      if (s_weather_cloudy_anim_timer) {
+        app_timer_cancel(s_weather_cloudy_anim_timer);
+        s_weather_cloudy_anim_timer = NULL;
+      }
+      s_weather_cloudy_anim_step = -1;
     }
   }
 
@@ -1930,6 +2117,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_light_snow_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_SNOW) {
         start_weather_heavy_snow_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_CLOUDY) {
+        start_weather_cloudy_animation();
       }
       s_weather_icon_index = index;
     }
@@ -2194,6 +2383,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_heavy_snow_anim_timer) {
     app_timer_cancel(s_weather_heavy_snow_anim_timer);
     s_weather_heavy_snow_anim_timer = NULL;
+  }
+  if (s_weather_cloudy_anim_timer) {
+    app_timer_cancel(s_weather_cloudy_anim_timer);
+    s_weather_cloudy_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

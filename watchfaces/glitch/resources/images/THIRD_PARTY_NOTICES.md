@@ -14,6 +14,16 @@ color, stroke to the text color, matching the source SVGs' own
 `fill="#FFFFFF"`/`stroke="#000000"` convention — see `retint_icons()` in
 `src/c/main.c`).
 
+`weather-light-rain.pdc`'s command order was swapped from svg2pdc.py's
+default document order (cloud outline, cloud detail, then its 4 drop
+commands) to drops first, cloud last — same byte-level reorder technique as
+`heart-icon.pdc` below (geometry unchanged, draw order only). This is what
+makes the drops' data-refresh fall animation (see
+`WEATHER_ICON_INDEX_LIGHT_RAIN` in `src/c/main.c`) genuinely covered by the
+cloud while a drop is still tucked up inside its silhouette, rather than
+rendering on top of it — Pebble draws a `GDrawCommandImage`'s command list
+strictly in order, with no separate z-index to fake the layering otherwise.
+
 ## Steps icon (`steps-icon.pdc`)
 
 Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)

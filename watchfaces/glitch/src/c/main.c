@@ -178,6 +178,23 @@
 #define WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT 7
 #define WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS 90
 #define WEATHER_LIGHT_SNOW_ROW_B_DELAY 2
+// Heavy-snow weather icon -- same mechanic as light-snow (see
+// WEATHER_ICON_INDEX_LIGHT_SNOW above): "+" cross flakes, each two rigid
+// commands, vertical ease plus the same small horizontal sway. Its cloud
+// silhouette and gap are identical too (bottom edge y=12, flakes start
+// y=15), so the fall offset, percent table, and per-row step count all
+// carry over unchanged. The real difference is 3 flakes, not 2, laid out
+// left/middle/right rather than upper/lower -- so instead of light-snow's
+// single 2-step row delay, this is a 3-wave left-to-right cascade: left
+// falls first, middle WEATHER_HEAVY_SNOW_ROW_B_DELAY steps later, right
+// WEATHER_HEAVY_SNOW_ROW_C_DELAY steps later still. Same command-order
+// reorder (flakes first, cloud/detail last -- see
+// resources/images/THIRD_PARTY_NOTICES.md) for genuine occlusion.
+#define WEATHER_ICON_INDEX_HEAVY_SNOW 7
+#define WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT 9
+#define WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS 90
+#define WEATHER_HEAVY_SNOW_ROW_B_DELAY 2
+#define WEATHER_HEAVY_SNOW_ROW_C_DELAY 4
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -338,6 +355,8 @@ static AppTimer *s_weather_heavy_rain_anim_timer = NULL;
 // step from this single counter the same way.
 static int s_weather_light_snow_anim_step = -1;
 static AppTimer *s_weather_light_snow_anim_timer = NULL;
+static int s_weather_heavy_snow_anim_step = -1;
+static AppTimer *s_weather_heavy_snow_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -800,6 +819,74 @@ static void weather_light_snow_flake_state(
   *sway_px = WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[local_step - 1];
 }
 
+// weather-heavy-snow.pdc's 3 flakes, same "+" cross/two-command-per-flake
+// shape as WEATHER_LIGHT_SNOW_FLAKE_COMMAND_IDX, now command indices 0-5
+// after the same byte-level reorder (see
+// resources/images/THIRD_PARTY_NOTICES.md); the cloud outline moved to
+// index 6 and its detail line to index 7. Geometry decoded directly from
+// the .pdc's own point data, same convention as WEATHER_LIGHT_SNOW_FLAKE_
+// LINES (each line's two points stored in gdraw_command_set_point's own
+// point order, not an inner/outer convention). Flake 0 is left (upper,
+// centered (5,17)), flake 1 is middle (lower, centered (11,22)), flake 2
+// is right (upper, centered (16,17)) -- the icon's own layout.
+#define WEATHER_HEAVY_SNOW_FLAKE_COUNT 3
+static const uint8_t WEATHER_HEAVY_SNOW_FLAKE_COMMAND_IDX[WEATHER_HEAVY_SNOW_FLAKE_COUNT][2] = {
+  {0, 1},
+  {2, 3},
+  {4, 5},
+};
+static const LinePoints WEATHER_HEAVY_SNOW_FLAKE_LINES[WEATHER_HEAVY_SNOW_FLAKE_COUNT][2] = {
+  { // flake 0, left, centered (5,17)
+    { {5, 19}, {5, 15} },
+    { {3, 17}, {7, 17} },
+  },
+  { // flake 1, middle, centered (11,22)
+    { {11, 24}, {11, 20} },
+    { {9, 22}, {13, 22} },
+  },
+  { // flake 2, right, centered (16,17)
+    { {16, 19}, {16, 15} },
+    { {14, 17}, {18, 17} },
+  },
+};
+// Per-flake row delay for the left-to-right cascade -- flake 0 (left) is
+// row A (delay 0), flake 1 (middle) is row B (WEATHER_HEAVY_SNOW_ROW_B_
+// DELAY), flake 2 (right) is row C (WEATHER_HEAVY_SNOW_ROW_C_DELAY).
+static const int16_t WEATHER_HEAVY_SNOW_FLAKE_DELAY[WEATHER_HEAVY_SNOW_FLAKE_COUNT] = {
+  0,
+  WEATHER_HEAVY_SNOW_ROW_B_DELAY,
+  WEATHER_HEAVY_SNOW_ROW_C_DELAY,
+};
+
+// Mirrors weather_light_snow_flake_state, but reads the per-flake delay
+// from WEATHER_HEAVY_SNOW_FLAKE_DELAY directly instead of a boolean row
+// switch, since there are 3 waves here rather than 2.
+static void weather_heavy_snow_flake_state(
+    int flake_index, bool *visible, int16_t *percent, int16_t *sway_px) {
+  if (s_weather_heavy_snow_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    *sway_px = 0;
+    return;
+  }
+  int local_step = s_weather_heavy_snow_anim_step - WEATHER_HEAVY_SNOW_FLAKE_DELAY[flake_index];
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    *sway_px = 0;
+    return;
+  }
+  if (local_step > WEATHER_LIGHT_SNOW_FLAKE_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    *sway_px = 0;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_LIGHT_SNOW_FLAKE_FALL_PERCENT[local_step - 1];
+  *sway_px = WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[local_step - 1];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -995,6 +1082,39 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
           if (!visible) continue;
           GPoint p0 = WEATHER_LIGHT_SNOW_FLAKE_LINES[i][line].p0;
           GPoint p1 = WEATHER_LIGHT_SNOW_FLAKE_LINES[i][line].p1;
+          GPoint shifted_p0 = {
+            .x = weather_precise_coord((int16_t)(p0.x + sway_px)),
+            .y = weather_precise_coord((int16_t)(p0.y + shift_y)),
+          };
+          GPoint shifted_p1 = {
+            .x = weather_precise_coord((int16_t)(p1.x + sway_px)),
+            .y = weather_precise_coord((int16_t)(p1.y + shift_y)),
+          };
+          gdraw_command_set_point(cmd, 0, shifted_p0);
+          gdraw_command_set_point(cmd, 1, shifted_p1);
+        }
+      }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_HEAVY_SNOW]) {
+      // Mirrors the light-snow block above exactly (same two-command-per-
+      // flake rigid unit, same vertical ease + sway), just driven by
+      // weather_heavy_snow_flake_state's 3-wave delay lookup instead of
+      // light-snow's 2-row boolean split.
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      for (int i = 0; i < WEATHER_HEAVY_SNOW_FLAKE_COUNT; i++) {
+        bool visible;
+        int16_t percent;
+        int16_t sway_px;
+        weather_heavy_snow_flake_state(i, &visible, &percent, &sway_px);
+        int16_t shift_y =
+            -(int16_t)(WEATHER_LIGHT_SNOW_FLAKE_FALL_OFFSET_PX * (100 - percent) / 100);
+        for (int line = 0; line < 2; line++) {
+          GDrawCommand *cmd = gdraw_command_list_get_command(
+              list, WEATHER_HEAVY_SNOW_FLAKE_COMMAND_IDX[i][line]);
+          if (!cmd) continue;
+          gdraw_command_set_stroke_color(cmd, visible ? s_color_text : GColorClear);
+          if (!visible) continue;
+          GPoint p0 = WEATHER_HEAVY_SNOW_FLAKE_LINES[i][line].p0;
+          GPoint p1 = WEATHER_HEAVY_SNOW_FLAKE_LINES[i][line].p1;
           GPoint shifted_p0 = {
             .x = weather_precise_coord((int16_t)(p0.x + sway_px)),
             .y = weather_precise_coord((int16_t)(p0.y + shift_y)),
@@ -1662,6 +1782,35 @@ static void start_weather_light_snow_animation() {
   }
 }
 
+// Mirrors weather_light_snow_anim_timer_callback/
+// start_weather_light_snow_animation above -- its own dedicated AppTimer,
+// same one-concern-one-timer convention, despite driving three waves'
+// worth of flakes off the single shared step (see
+// weather_heavy_snow_flake_state).
+static void weather_heavy_snow_anim_timer_callback(void *context) {
+  s_weather_heavy_snow_anim_timer = NULL;
+  if (s_weather_heavy_snow_anim_step >= 0) s_weather_heavy_snow_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_heavy_snow_anim_step < 0 ||
+      s_weather_heavy_snow_anim_step >= WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT;
+  if (s_weather_heavy_snow_anim_step >= WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT) {
+    s_weather_heavy_snow_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_heavy_snow_anim_timer = app_timer_register(
+        WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_heavy_snow_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_heavy_snow_anim_step = 0;
+  if (!s_weather_heavy_snow_anim_timer) {
+    s_weather_heavy_snow_anim_timer = app_timer_register(
+        WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -1746,6 +1895,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_light_snow_anim_timer = NULL;
       }
       s_weather_light_snow_anim_step = -1;
+      if (s_weather_heavy_snow_anim_timer) {
+        app_timer_cancel(s_weather_heavy_snow_anim_timer);
+        s_weather_heavy_snow_anim_timer = NULL;
+      }
+      s_weather_heavy_snow_anim_step = -1;
     }
   }
 
@@ -1774,6 +1928,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_heavy_rain_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_SNOW) {
         start_weather_light_snow_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_SNOW) {
+        start_weather_heavy_snow_animation();
       }
       s_weather_icon_index = index;
     }
@@ -2034,6 +2190,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_light_snow_anim_timer) {
     app_timer_cancel(s_weather_light_snow_anim_timer);
     s_weather_light_snow_anim_timer = NULL;
+  }
+  if (s_weather_heavy_snow_anim_timer) {
+    app_timer_cancel(s_weather_heavy_snow_anim_timer);
+    s_weather_heavy_snow_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

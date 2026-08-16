@@ -130,6 +130,29 @@
 #define WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT 7
 #define WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS 90
 #define WEATHER_LIGHT_RAIN_ROW_B_DELAY 2
+// Heavy-rain weather icon -- same "fall from behind the cloud, staggered by
+// row" mechanic as light-rain (see WEATHER_ICON_INDEX_LIGHT_RAIN above),
+// applied to weather-heavy-rain.pdc's 4 diagonal streak commands instead of
+// vertical drops. Its cloud silhouette and the gap to its falling elements
+// are identical to light-rain's (bottom edge at y=12, streaks/drops start
+// at y=15), so the same fall offset, percent table, row delay, and step
+// count all carry over unchanged (see WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_Y
+// and WEATHER_HEAVY_RAIN_STREAK_FALL_PERCENT). The one real difference:
+// every streak in this icon leans at the same 1:4 (x:y) slope rather than
+// running straight down, so each streak's rigid translate moves along X
+// *and* Y in that ratio (see WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_X)
+// instead of straight down, arriving along the rain's own line rather than
+// cutting across it. Rows are grouped by the icon's own geometry too, just
+// a different axis than light-rain's near/far depth split: the two long
+// streaks (left) fall first, the two short streaks (right) fall
+// WEATHER_HEAVY_RAIN_ROW_B_DELAY steps later. Same command-order reorder
+// (streaks first, cloud/detail last -- see
+// resources/images/THIRD_PARTY_NOTICES.md) for genuine occlusion while a
+// streak is still tucked up inside the cloud's silhouette.
+#define WEATHER_ICON_INDEX_HEAVY_RAIN 5
+#define WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT 7
+#define WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS 90
+#define WEATHER_HEAVY_RAIN_ROW_B_DELAY 2
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -280,6 +303,11 @@ static AppTimer *s_weather_partly_cloudy_anim_timer = NULL;
 // steps above.
 static int s_weather_light_rain_anim_step = -1;
 static AppTimer *s_weather_light_rain_anim_timer = NULL;
+// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
+// see weather_heavy_rain_streak_state, which derives each row's own local
+// step from this single counter the same way.
+static int s_weather_heavy_rain_anim_step = -1;
+static AppTimer *s_weather_heavy_rain_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -580,6 +608,75 @@ static void weather_light_rain_drop_state(int drop_index, bool *visible, int16_t
   *percent = WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[local_step - 1];
 }
 
+// weather-heavy-rain.pdc's 4 free-floating streak commands -- now command
+// indices 0-3 after the same byte-level reorder used on
+// weather-light-rain.pdc (see resources/images/THIRD_PARTY_NOTICES.md); the
+// cloud outline moved to index 4 and its shading detail line to index 5,
+// neither touched here. Geometry decoded directly from the .pdc's own point
+// data. Each streak's outer (away from the cloud, larger y) point is stored
+// at point index 0 and its inner (near the cloud, smaller y) point at index
+// 1, same consistent order as WEATHER_LIGHT_RAIN_DROPS. Streaks 0-1 are the
+// two long diagonals on the left (WEATHER_HEAVY_RAIN_ROW_B_DELAY's row A);
+// streaks 2-3 are the two short diagonals on the right (row B) -- the
+// icon's own layout (long/short pairing), not an arbitrary split, same as
+// WEATHER_LIGHT_RAIN_DROP_IS_ROW_B.
+#define WEATHER_HEAVY_RAIN_STREAK_COUNT 4
+static const uint8_t WEATHER_HEAVY_RAIN_STREAK_COMMAND_IDX[WEATHER_HEAVY_RAIN_STREAK_COUNT] = {
+  0, 1, 2, 3,
+};
+static const RayPoints WEATHER_HEAVY_RAIN_STREAKS[WEATHER_HEAVY_RAIN_STREAK_COUNT] = {
+  { {4, 15}, {2, 23} },
+  { {9, 15}, {7, 23} },
+  { {14, 15}, {13, 19} },
+  { {19, 15}, {18, 19} },
+};
+// true for the short-streak row (streaks 2-3) -- see
+// WEATHER_HEAVY_RAIN_ROW_B_DELAY.
+static const bool WEATHER_HEAVY_RAIN_STREAK_IS_ROW_B[WEATHER_HEAVY_RAIN_STREAK_COUNT] = {
+  false, false, true, true,
+};
+
+// How far above its resting spot (whole pixels) a streak starts, tucked up
+// inside the cloud's silhouette -- same 3px cloud-to-drop gap and same 8px
+// choice of tuck depth as WEATHER_LIGHT_RAIN_DROP_FALL_OFFSET_PX. Every
+// streak in this icon leans at the same 1:4 (x:y) slope (confirmed from the
+// .pdc's own points: e.g. streak 0 runs (2,23)->(4,15), dx=2 over dy=-8),
+// so the matching X offset is this Y offset divided by 4, not a second
+// independently-tuned constant.
+#define WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_Y 8
+#define WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_X (WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_Y / 4)
+// Same direct-ease-to-rest shape as WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT --
+// this streak is translating out from behind the cloud, not growing, so no
+// overshoot.
+#define WEATHER_HEAVY_RAIN_STREAK_FALL_STEP_COUNT 3
+static const int16_t WEATHER_HEAVY_RAIN_STREAK_FALL_PERCENT[WEATHER_HEAVY_RAIN_STREAK_FALL_STEP_COUNT] = {
+  45, 75, 92,
+};
+
+// Mirrors weather_light_rain_drop_state exactly, just against the heavy-rain
+// streak table/row grouping/shared step above.
+static void weather_heavy_rain_streak_state(int streak_index, bool *visible, int16_t *percent) {
+  if (s_weather_heavy_rain_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  int local_step = s_weather_heavy_rain_anim_step -
+      (WEATHER_HEAVY_RAIN_STREAK_IS_ROW_B[streak_index] ? WEATHER_HEAVY_RAIN_ROW_B_DELAY : 0);
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    return;
+  }
+  if (local_step > WEATHER_HEAVY_RAIN_STREAK_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_HEAVY_RAIN_STREAK_FALL_PERCENT[local_step - 1];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -716,6 +813,39 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
         };
         gdraw_command_set_point(drop, /*inner point index=*/1, shifted_inner);
         gdraw_command_set_point(drop, /*outer point index=*/0, shifted_outer);
+      }
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_HEAVY_RAIN]) {
+      // Mirrors the light-rain block above exactly (same unconditional-
+      // every-draw reasoning, same rigid translate of both points, same
+      // point-index convention), with one addition: each streak leans at a
+      // 1:4 (x:y) slope, so the shift moves along X as well as Y in that
+      // same ratio -- sliding down the streak's own line instead of
+      // straight down across it (see
+      // WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_X).
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      for (int i = 0; i < WEATHER_HEAVY_RAIN_STREAK_COUNT; i++) {
+        GDrawCommand *streak = gdraw_command_list_get_command(
+            list, WEATHER_HEAVY_RAIN_STREAK_COMMAND_IDX[i]);
+        if (!streak) continue;
+        bool visible;
+        int16_t percent;
+        weather_heavy_rain_streak_state(i, &visible, &percent);
+        gdraw_command_set_stroke_color(streak, visible ? s_color_text : GColorClear);
+        if (!visible) continue;
+        int16_t shift_y = -(int16_t)(WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_Y * (100 - percent) / 100);
+        int16_t shift_x = (int16_t)(WEATHER_HEAVY_RAIN_STREAK_FALL_OFFSET_PX_X * (100 - percent) / 100);
+        GPoint inner = WEATHER_HEAVY_RAIN_STREAKS[i].inner;
+        GPoint outer = WEATHER_HEAVY_RAIN_STREAKS[i].outer;
+        GPoint shifted_inner = {
+          .x = weather_precise_coord((int16_t)(inner.x + shift_x)),
+          .y = weather_precise_coord((int16_t)(inner.y + shift_y)),
+        };
+        GPoint shifted_outer = {
+          .x = weather_precise_coord((int16_t)(outer.x + shift_x)),
+          .y = weather_precise_coord((int16_t)(outer.y + shift_y)),
+        };
+        gdraw_command_set_point(streak, /*inner point index=*/1, shifted_inner);
+        gdraw_command_set_point(streak, /*outer point index=*/0, shifted_outer);
       }
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
@@ -1315,6 +1445,35 @@ static void start_weather_light_rain_animation() {
   }
 }
 
+// Mirrors weather_light_rain_anim_timer_callback/
+// start_weather_light_rain_animation above -- its own dedicated AppTimer,
+// same one-concern-one-timer convention -- despite driving two rows' worth
+// of streaks off the single shared step (see
+// weather_heavy_rain_streak_state).
+static void weather_heavy_rain_anim_timer_callback(void *context) {
+  s_weather_heavy_rain_anim_timer = NULL;
+  if (s_weather_heavy_rain_anim_step >= 0) s_weather_heavy_rain_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_heavy_rain_anim_step < 0 ||
+      s_weather_heavy_rain_anim_step >= WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT;
+  if (s_weather_heavy_rain_anim_step >= WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT) {
+    s_weather_heavy_rain_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_heavy_rain_anim_timer = app_timer_register(
+        WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_heavy_rain_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_heavy_rain_anim_step = 0;
+  if (!s_weather_heavy_rain_anim_timer) {
+    s_weather_heavy_rain_anim_timer = app_timer_register(
+        WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -1389,6 +1548,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_light_rain_anim_timer = NULL;
       }
       s_weather_light_rain_anim_step = -1;
+      if (s_weather_heavy_rain_anim_timer) {
+        app_timer_cancel(s_weather_heavy_rain_anim_timer);
+        s_weather_heavy_rain_anim_timer = NULL;
+      }
+      s_weather_heavy_rain_anim_step = -1;
     }
   }
 
@@ -1413,6 +1577,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_partly_cloudy_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_RAIN) {
         start_weather_light_rain_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_RAIN) {
+        start_weather_heavy_rain_animation();
       }
       s_weather_icon_index = index;
     }
@@ -1665,6 +1831,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_light_rain_anim_timer) {
     app_timer_cancel(s_weather_light_rain_anim_timer);
     s_weather_light_rain_anim_timer = NULL;
+  }
+  if (s_weather_heavy_rain_anim_timer) {
+    app_timer_cancel(s_weather_heavy_rain_anim_timer);
+    s_weather_heavy_rain_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

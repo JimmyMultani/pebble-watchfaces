@@ -24,6 +24,13 @@ cloud while a drop is still tucked up inside its silhouette, rather than
 rendering on top of it — Pebble draws a `GDrawCommandImage`'s command list
 strictly in order, with no separate z-index to fake the layering otherwise.
 
+`weather-heavy-rain.pdc`'s command order was swapped the same way (default
+document order was cloud outline, cloud detail, then its 4 streak commands
+— now streaks first, cloud last), for the same reason: its data-refresh
+fall animation (see `WEATHER_ICON_INDEX_HEAVY_RAIN` in `src/c/main.c`)
+needs a streak genuinely covered by the cloud while still tucked up inside
+its silhouette.
+
 ## Steps icon (`steps-icon.pdc`)
 
 Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)

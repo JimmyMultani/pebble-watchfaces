@@ -31,6 +31,14 @@ fall animation (see `WEATHER_ICON_INDEX_HEAVY_RAIN` in `src/c/main.c`)
 needs a streak genuinely covered by the cloud while still tucked up inside
 its silhouette.
 
+`weather-light-snow.pdc`'s command order was swapped the same way (default
+document order was cloud outline, cloud detail, then its 2 flakes' 4 line
+commands — now the 4 flake-line commands first, cloud/detail last), for
+the same reason: its data-refresh fall animation (see
+`WEATHER_ICON_INDEX_LIGHT_SNOW` in `src/c/main.c`) needs each flake
+genuinely covered by the cloud while still tucked up inside its
+silhouette.
+
 ## Steps icon (`steps-icon.pdc`)
 
 Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)

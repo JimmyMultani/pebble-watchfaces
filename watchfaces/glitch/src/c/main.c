@@ -218,6 +218,33 @@
 #define WEATHER_CLOUDY_ANIM_INTERVAL_MS 90
 #define WEATHER_CLOUDY_LOBE_B_DELAY 2
 #define WEATHER_CLOUDY_LOBE_DRIFT_OFFSET_PX 5
+// Generic weather icon "rays bounce, marks fall from behind the cloud" --
+// the last of the 8 icons (issue #58), and the only one that combines two
+// already-shipped mechanics rather than inventing a new one.
+// weather-generic.pdc's 2 sun rays (partly covered by the cloud, same
+// occlusion as the sun disc itself -- see the weather-generic note on
+// retint_pdc_command above) bounce out using sunny's own
+// WEATHER_RAY_GROW_PERCENT table verbatim (see WEATHER_GENERIC_RAY_PERCENT,
+// which just holds at 100/rest for the extra steps past that table's own
+// length). Its 3 tiny drizzle marks (left/mid/right, under the cloud)
+// cascade in using heavy-snow's own 3-wave delay split
+// (WEATHER_HEAVY_SNOW_ROW_B_DELAY/_C_DELAY) and the rain/snow fall-in
+// percent table (WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT/_STEP_COUNT/
+// _OFFSET_PX) -- all reused directly, not redefined. One shared step
+// counter drives both (see s_weather_generic_anim_step), same "one clock,
+// multiple tables" convention as partly-cloudy's rays+cloud, sized to the
+// marks' longer 9-step cascade. Unlike every rain/snow icon, this icon's
+// default document order already put the marks *after* the cloud (marks
+// are the icon's own trailing detail, not its main subject) -- so its
+// .pdc command order was swapped the same way (marks first, cloud/detail
+// last) purely to get the same genuine tucked-behind-the-cloud occlusion
+// while a mark is still mid-fall (see resources/images/
+// THIRD_PARTY_NOTICES.md). The sun disc and rays keep their original
+// position relative to the cloud (still before it), so the existing
+// sun-partly-covered-by-cloud look at rest is unaffected.
+#define WEATHER_ICON_INDEX_GENERIC 3
+#define WEATHER_GENERIC_ANIM_STEP_COUNT 9
+#define WEATHER_GENERIC_ANIM_INTERVAL_MS 90
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -385,6 +412,12 @@ static AppTimer *s_weather_heavy_snow_anim_timer = NULL;
 // from this single counter the same way.
 static int s_weather_cloudy_anim_step = -1;
 static AppTimer *s_weather_cloudy_anim_timer = NULL;
+// Drives both weather_generic_ray_percent (bounce) and
+// weather_generic_mark_state (fall cascade) -- see the
+// WEATHER_ICON_INDEX_GENERIC comment above for why one shared counter runs
+// both, same convention as s_weather_partly_cloudy_anim_step.
+static int s_weather_generic_anim_step = -1;
+static AppTimer *s_weather_generic_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -1020,6 +1053,93 @@ static void weather_cloudy_draw_lobe(GDrawCommand *outline, GDrawCommand *detail
   }
 }
 
+// weather-generic.pdc's 2 rays, post-reorder command indices 1 (top,
+// pointing straight up) and 2 (upper-left diagonal) -- unaffected by the
+// mark/cloud reorder below since only the marks and cloud moved. Same
+// inner/outer convention as WEATHER_SUNNY_RAYS/WEATHER_PARTLY_CLOUDY_RAYS:
+// only the outer (far-from-sun) point ever moves, decoded directly from
+// the .pdc's own point data. Both rays happen to store outer at point
+// index 0, confirmed rather than assumed (see WEATHER_SUNNY_RAY_OUTER_IDX
+// for why that's checked per-ray, not taken for granted).
+#define WEATHER_GENERIC_RAY_COUNT 2
+static const uint8_t WEATHER_GENERIC_RAY_COMMAND_IDX[WEATHER_GENERIC_RAY_COUNT] = {
+  1, 2,
+};
+static const RayPoints WEATHER_GENERIC_RAYS[WEATHER_GENERIC_RAY_COUNT] = {
+  { {20, 3}, {20, 1} },
+  { {15, 5}, {13, 3} },
+};
+static const uint8_t WEATHER_GENERIC_RAY_OUTER_IDX[WEATHER_GENERIC_RAY_COUNT] = {
+  0, 0,
+};
+
+// Percent grown for each step of the shared s_weather_generic_anim_step
+// counter -- the first 5 entries are WEATHER_RAY_GROW_PERCENT verbatim
+// (sunny's own bounce), the remaining entries hold at 100 (rest) while the
+// marks' longer cascade (see WEATHER_GENERIC_MARK_DELAY below) keeps
+// running -- same "pad the shorter table with rest" approach as any other
+// shared-counter animation, sized to WEATHER_GENERIC_ANIM_STEP_COUNT.
+static const int16_t WEATHER_GENERIC_RAY_PERCENT[WEATHER_GENERIC_ANIM_STEP_COUNT] = {
+  0, 70, 135, 85, 105, 100, 100, 100, 100,
+};
+
+static int16_t weather_generic_ray_percent(void) {
+  if (s_weather_generic_anim_step < 0 ||
+      s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT) {
+    return 100;
+  }
+  return WEATHER_GENERIC_RAY_PERCENT[s_weather_generic_anim_step];
+}
+
+// weather-generic.pdc's 3 drizzle marks -- post-reorder command indices 3
+// (left), 4 (middle), 5 (right), each just a single 2-point open line
+// (unlike light-snow/heavy-snow's 2-command "+" crosses), decoded directly
+// from the .pdc's own point data. Reuses LinePoints (a plain p0/p1 pair,
+// same as the snow flakes) rather than RayPoints, since these translate
+// rigidly rather than growing from an anchor.
+#define WEATHER_GENERIC_MARK_COUNT 3
+static const uint8_t WEATHER_GENERIC_MARK_COMMAND_IDX[WEATHER_GENERIC_MARK_COUNT] = {
+  3, 4, 5,
+};
+static const LinePoints WEATHER_GENERIC_MARKS[WEATHER_GENERIC_MARK_COUNT] = {
+  { {4, 24}, {4, 23} },
+  { {8, 24}, {8, 23} },
+  { {12, 24}, {12, 23} },
+};
+// Per-mark delay for the left-to-right cascade -- reuses heavy-snow's own
+// 3-wave row delays directly (same left/mid/right layout, same convention
+// as this icon's ray table reusing sunny's).
+static const int16_t WEATHER_GENERIC_MARK_DELAY[WEATHER_GENERIC_MARK_COUNT] = {
+  0,
+  WEATHER_HEAVY_SNOW_ROW_B_DELAY,
+  WEATHER_HEAVY_SNOW_ROW_C_DELAY,
+};
+
+// Mirrors weather_cloudy_lobe_state exactly (same shared-counter-minus-
+// delay derivation, same fall-in table), just reading each mark's delay
+// from WEATHER_GENERIC_MARK_DELAY's 3-wave lookup instead of a boolean
+// front/back split.
+static void weather_generic_mark_state(int mark_index, bool *visible, int16_t *percent) {
+  if (s_weather_generic_anim_step < 0) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  int local_step = s_weather_generic_anim_step - WEATHER_GENERIC_MARK_DELAY[mark_index];
+  if (local_step <= 0) {
+    *visible = false;
+    *percent = 0;
+    return;
+  }
+  if (local_step > WEATHER_LIGHT_RAIN_DROP_FALL_STEP_COUNT) {
+    *visible = true;
+    *percent = 100;
+    return;
+  }
+  *visible = true;
+  *percent = WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[local_step - 1];
+}
+
 static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
   if (icon.bitmap) {
     graphics_context_set_compositing_mode(ctx, GCompOpSet);
@@ -1281,6 +1401,53 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
           gdraw_command_list_get_command(list, WEATHER_CLOUDY_FRONT_DETAIL_COMMAND_IDX),
           WEATHER_CLOUDY_FRONT_OUTLINE, WEATHER_CLOUDY_FRONT_OUTLINE_COUNT,
           WEATHER_CLOUDY_FRONT_DETAIL, front_visible, front_percent, /*offset_sign=*/-1);
+    } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_GENERIC]) {
+      // Combines sunny's ray-bounce block above and the rain/snow fall-in
+      // blocks above, both driven off the single shared
+      // s_weather_generic_anim_step counter -- same "one shared step,
+      // multiple tables" convention as partly-cloudy's rays+cloud block.
+      // Unconditional every draw, same reasoning as every other animated
+      // weather icon's block above.
+      GDrawCommandList *list = gdraw_command_image_get_command_list(icon.pdc);
+      int16_t ray_percent = weather_generic_ray_percent();
+      for (int i = 0; i < WEATHER_GENERIC_RAY_COUNT; i++) {
+        GDrawCommand *ray = gdraw_command_list_get_command(
+            list, WEATHER_GENERIC_RAY_COMMAND_IDX[i]);
+        if (!ray) continue;
+        GPoint inner = WEATHER_GENERIC_RAYS[i].inner;
+        GPoint outer = WEATHER_GENERIC_RAYS[i].outer;
+        GPoint grown = {
+          .x = weather_precise_coord(
+              (int16_t)(inner.x + (outer.x - inner.x) * ray_percent / 100)),
+          .y = weather_precise_coord(
+              (int16_t)(inner.y + (outer.y - inner.y) * ray_percent / 100)),
+        };
+        gdraw_command_set_point(ray, WEATHER_GENERIC_RAY_OUTER_IDX[i], grown);
+      }
+      for (int i = 0; i < WEATHER_GENERIC_MARK_COUNT; i++) {
+        GDrawCommand *mark = gdraw_command_list_get_command(
+            list, WEATHER_GENERIC_MARK_COMMAND_IDX[i]);
+        if (!mark) continue;
+        bool visible;
+        int16_t percent;
+        weather_generic_mark_state(i, &visible, &percent);
+        gdraw_command_set_stroke_color(mark, visible ? s_color_text : GColorClear);
+        if (!visible) continue;
+        int16_t shift_y =
+            -(int16_t)(WEATHER_LIGHT_RAIN_DROP_FALL_OFFSET_PX * (100 - percent) / 100);
+        GPoint p0 = WEATHER_GENERIC_MARKS[i].p0;
+        GPoint p1 = WEATHER_GENERIC_MARKS[i].p1;
+        GPoint shifted_p0 = {
+          .x = weather_precise_coord(p0.x),
+          .y = weather_precise_coord((int16_t)(p0.y + shift_y)),
+        };
+        GPoint shifted_p1 = {
+          .x = weather_precise_coord(p1.x),
+          .y = weather_precise_coord((int16_t)(p1.y + shift_y)),
+        };
+        gdraw_command_set_point(mark, 0, shifted_p0);
+        gdraw_command_set_point(mark, 1, shifted_p1);
+      }
     }
     gdraw_command_image_draw(ctx, icon.pdc, offset);
   }
@@ -1993,6 +2160,34 @@ static void start_weather_cloudy_animation() {
   }
 }
 
+// Mirrors weather_cloudy_anim_timer_callback/start_weather_cloudy_animation
+// above -- its own dedicated AppTimer, same one-concern-one-timer
+// convention, despite driving both the rays and the marks off the single
+// shared step (see weather_generic_ray_percent/weather_generic_mark_state).
+static void weather_generic_anim_timer_callback(void *context) {
+  s_weather_generic_anim_timer = NULL;
+  if (s_weather_generic_anim_step >= 0) s_weather_generic_anim_step++;
+  layer_mark_dirty(s_canvas_layer);
+  bool done = s_weather_generic_anim_step < 0 ||
+      s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT;
+  if (s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT) {
+    s_weather_generic_anim_step = -1;
+  }
+  if (!done) {
+    s_weather_generic_anim_timer = app_timer_register(
+        WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
+  }
+}
+
+static void start_weather_generic_animation() {
+  if (!s_animations_enabled) return;
+  s_weather_generic_anim_step = 0;
+  if (!s_weather_generic_anim_timer) {
+    s_weather_generic_anim_timer = app_timer_register(
+        WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
+  }
+}
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -2087,6 +2282,11 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_weather_cloudy_anim_timer = NULL;
       }
       s_weather_cloudy_anim_step = -1;
+      if (s_weather_generic_anim_timer) {
+        app_timer_cancel(s_weather_generic_anim_timer);
+        s_weather_generic_anim_timer = NULL;
+      }
+      s_weather_generic_anim_step = -1;
     }
   }
 
@@ -2119,6 +2319,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         start_weather_heavy_snow_animation();
       } else if (icon_changed && index == WEATHER_ICON_INDEX_CLOUDY) {
         start_weather_cloudy_animation();
+      } else if (icon_changed && index == WEATHER_ICON_INDEX_GENERIC) {
+        start_weather_generic_animation();
       }
       s_weather_icon_index = index;
     }
@@ -2387,6 +2589,10 @@ static void main_window_unload(Window *window) {
   if (s_weather_cloudy_anim_timer) {
     app_timer_cancel(s_weather_cloudy_anim_timer);
     s_weather_cloudy_anim_timer = NULL;
+  }
+  if (s_weather_generic_anim_timer) {
+    app_timer_cancel(s_weather_generic_anim_timer);
+    s_weather_generic_anim_timer = NULL;
   }
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

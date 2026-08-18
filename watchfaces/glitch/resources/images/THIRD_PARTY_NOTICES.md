@@ -47,6 +47,16 @@ the same reason: its data-refresh fall animation (see
 genuinely covered by the cloud while still tucked up inside its
 silhouette.
 
+`weather-generic.pdc`'s command order was swapped the same way (default
+document order was sun disc, its 2 rays, cloud outline, cloud detail, then
+its 3 drizzle-mark commands — now sun, rays, the 3 marks, cloud/detail
+last), for the same reason: its data-refresh fall animation (see
+`WEATHER_ICON_INDEX_GENERIC` in `src/c/main.c`) needs each mark genuinely
+covered by the cloud while still tucked up inside its silhouette. The sun
+disc and rays keep their original relative position (still before the
+cloud), preserving the existing sun-partly-covered-by-cloud occlusion
+described above.
+
 ## Steps icon (`steps-icon.pdc`)
 
 Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)

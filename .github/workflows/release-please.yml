@@ -131,6 +131,12 @@ jobs:
             --expires-in 0 \
             --no-open-browser
 
+      # pebble publish captures a rollover GIF from the emulator for the App
+      # Store listing on every publish (not just the first), and shells out to
+      # ffmpeg to encode it — ubuntu-latest doesn't ship it by default.
+      - name: Install ffmpeg for App Store screenshot capture
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Publish to Pebble App Store
         working-directory: ${{ matrix.path }}
         env:

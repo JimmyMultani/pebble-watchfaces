@@ -4,6 +4,7 @@ build/
 *.xsa
 qemu_spi_flash.bin
 .lock-waf_*
+screenshots/
 
 # Node / Yarn
 node_modules/

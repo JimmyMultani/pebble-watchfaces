@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.0.2](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.1...glitch-v1.0.2) (2026-08-21)
+
+
+### Bug Fixes
+
+* Cancel other weather-icon animation timers when the icon changes mid-animation ([#88](https://github.com/JimmyMultani/pebble-watchfaces/issues/88)) ([540feb9](https://github.com/JimmyMultani/pebble-watchfaces/commit/540feb99ef71e0cb63205f2ec7daf23a06e492fc))
+* Drop the "F" suffix from the weather badge ([#85](https://github.com/JimmyMultani/pebble-watchfaces/issues/85)) ([72965f8](https://github.com/JimmyMultani/pebble-watchfaces/commit/72965f81b63d1d36c4cdcc8a096786aa2d9c6e81))
+* Drop the "F" suffix from the weather badge's Fahrenheit reading ([72965f8](https://github.com/JimmyMultani/pebble-watchfaces/commit/72965f81b63d1d36c4cdcc8a096786aa2d9c6e81))
+* Persist Glitch settings to watch storage across app relaunches ([#91](https://github.com/JimmyMultani/pebble-watchfaces/issues/91)) ([e31390d](https://github.com/JimmyMultani/pebble-watchfaces/commit/e31390d710e43921caf68aff6c2f2bb09d65d5cd))
+
+
+### Performance Improvements
+
+* Cache narrow badge column center instead of recomputing every redraw ([#86](https://github.com/JimmyMultani/pebble-watchfaces/issues/86)) ([76cb6b0](https://github.com/JimmyMultani/pebble-watchfaces/commit/76cb6b0442423b6ed2ace42d1ede2ad7b8fea285))
+
 ## [1.0.1](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.0...glitch-v1.0.1) (2026-08-21)
 
 

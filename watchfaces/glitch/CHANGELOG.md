@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.0...glitch-v1.0.1) (2026-08-21)
+
+
+### Bug Fixes
+
+* Glitch shows Celsius temperature mislabeled as Fahrenheit ([#83](https://github.com/JimmyMultani/pebble-watchfaces/issues/83)) ([f4b17b0](https://github.com/JimmyMultani/pebble-watchfaces/commit/f4b17b0b9738b55a21c3e5a4d10609cce20d1988))
+
 ## 1.0.0 (2026-08-18)
 
 

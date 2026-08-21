@@ -131,6 +131,22 @@ jobs:
             --expires-in 0 \
             --no-open-browser
 
+      # pebble login above just exchanged the stored refresh token for a new
+      # one (Google's securetoken API rotates it on every use and invalidates
+      # the old one), but only saved it to disk on this runner. Push it back
+      # to the repo secrets now so the *next* run doesn't inherit an
+      # already-spent token. continue-on-error so a problem here (e.g. an
+      # expired admin PAT) can't block this run's actual publish.
+      - name: Persist rotated Firebase credentials for next run
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GH_SECRETS_ADMIN_TOKEN }}
+        run: |
+          creds_file="$HOME/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json"
+          jq -r '.id_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
+          jq -r '.refresh_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"
+          jq -r '.firebase_user_id' "$creds_file" | gh secret set PEBBLE_FIREBASE_LOCAL_ID --repo "${{ github.repository }}"
+
       # pebble publish captures a rollover GIF from the emulator for the App
       # Store listing on every publish (not just the first), and shells out to
       # ffmpeg to encode it — ubuntu-latest doesn't ship it by default.

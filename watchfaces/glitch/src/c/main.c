@@ -1772,15 +1772,14 @@ static void format_weather_text(char *buf, size_t len) {
   // via extensive A/B testing: box width/position/alignment/glyph-bounds
   // fixes all failed to help specifically this glyph, while identical
   // ASCII-only strings of the same length rendered fine -- see CLAUDE.md).
-  // Same treatment as battery's dropped "%": bare unit letter instead of
-  // chasing the underlying rendering bug further.
+  // No "F"/"C" unit letter either, same treatment as battery's dropped "%":
+  // a bare number for both units keeps this consistent (Fahrenheit used to
+  // be singled out with a trailing "F" while Celsius got nothing) and keeps
+  // the narrow badge's width away from the digit-collision margin an extra
+  // character would cost (see steps' "999K" clamp for the same concern).
   if (s_weather_temp == NO_TEMP_READING) {
     snprintf(buf, len, "..");
-  } else if (s_use_fahrenheit) {
-    snprintf(buf, len, "%dF", (int)s_weather_temp);
   } else {
-    // Celsius is the implicit default (bare number, no suffix at all);
-    // Fahrenheit is the one case worth calling out explicitly.
     snprintf(buf, len, "%d", (int)s_weather_temp);
   }
 }

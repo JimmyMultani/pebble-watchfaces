@@ -2388,16 +2388,21 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     s_color_background = GColorFromHEX(bg_tuple->value->int32);
     persist_write_int(PERSIST_KEY_COLOR_BACKGROUND, bg_tuple->value->int32);
     window_set_background_color(s_main_window, s_color_background);
-    // Icon fills retint to background too (see retint_icons) -- a
-    // background-only change needs its own re-retint, not just a text
-    // color change, or icon fills go stale against the new background.
-    retint_icons(s_color_background, s_color_text);
   }
 
   Tuple *text_tuple = dict_find(iterator, MESSAGE_KEY_colorText);
   if (text_tuple) {
     s_color_text = GColorFromHEX(text_tuple->value->int32);
     persist_write_int(PERSIST_KEY_COLOR_TEXT, text_tuple->value->int32);
+  }
+
+  // Icon fills retint to background too (see retint_icons), so either color
+  // changing needs a re-retint -- but Clay's Dark/Light preset picker sends
+  // both colorBackground and colorText in the same settings save, and
+  // retint_icons() re-walks every icon's command list (plus a per-pixel
+  // loop over all 6 battery bitmaps), so retinting once here covers both
+  // tuples instead of redoing that work twice for one settings save.
+  if (bg_tuple || text_tuple) {
     retint_icons(s_color_background, s_color_text);
   }
 

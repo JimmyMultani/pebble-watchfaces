@@ -1679,7 +1679,25 @@ static void draw_time(GContext *ctx, GRect bounds) {
 // tight value (steps' documented 999K cap) could theoretically brush the
 // screen edge here, which is an acceptable tradeoff for a position that's
 // otherwise always correct and always stable.
-static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on_right) {
+//
+// Cached by compute_narrow_badge_column_centers (called once from
+// main_window_load) rather than recomputed here -- bounds and s_time_font
+// are both fixed for the lifetime of the window, so this position never
+// changes, but draw_narrow_badge/draw_narrow_date_badge run on every canvas
+// redraw. graphics_text_layout_get_content_size isn't free, and canvas
+// redraws happen far more often than "occasionally" -- every glitch/pulse/
+// weather-transition animation frame redraws the whole canvas (see the
+// "Redraw regions" investigation for issue #75), so this was being
+// recomputed dozens of times a second during any animation burst for a
+// value that can only ever change if the font or screen size did.
+static int16_t s_narrow_badge_column_center_x[2];  // [0] = left, [1] = right
+
+static int16_t narrow_badge_column_center_x(bool on_right) {
+  return s_narrow_badge_column_center_x[on_right ? 1 : 0];
+}
+
+static void compute_narrow_badge_column_centers(GRect bounds) {
+  SafeArea area = safe_area_for(bounds);
   GSize widest_digits = graphics_text_layout_get_content_size(
       "88", s_time_font, GRect(0, 0, bounds.size.w, TIME_ROW_HEIGHT),
       GTextOverflowModeFill, GTextAlignmentCenter);
@@ -1691,7 +1709,8 @@ static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on
   // below-center value away from center but an above-center value toward
   // it, silently breaking the mirror. A single shared offset can't do that.
   int16_t column_offset = (widest_digits.w / 2 + area.safe_radius) / 2;
-  return on_right ? area.center_x + column_offset : area.center_x - column_offset;
+  s_narrow_badge_column_center_x[0] = area.center_x - column_offset;
+  s_narrow_badge_column_center_x[1] = area.center_x + column_offset;
 }
 
 // Narrow badge: icon above a text value, centered at the screen's true
@@ -1700,7 +1719,7 @@ static int16_t narrow_badge_column_center_x(GRect bounds, SafeArea area, bool on
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
                                bool on_right, Icon icon, int16_t icon_size,
                                const char *text) {
-  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right);
+  int16_t column_center_x = narrow_badge_column_center_x(on_right);
 
   GSize text_size = graphics_text_layout_get_content_size(
       text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -1743,7 +1762,7 @@ static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
   snprintf(month_buf, sizeof(month_buf), "%s", MONTH_ABBR[t->tm_mon]);
   snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
 
-  int16_t column_center_x = narrow_badge_column_center_x(bounds, area, on_right);
+  int16_t column_center_x = narrow_badge_column_center_x(on_right);
 
   GSize month_size = graphics_text_layout_get_content_size(
       month_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
@@ -2516,6 +2535,9 @@ static void main_window_load(Window *window) {
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_56));
 #endif
   s_badge_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_PIXEL_ROUND_14));
+
+  // Needs s_time_font loaded above -- see narrow_badge_column_center_x.
+  compute_narrow_badge_column_centers(bounds);
 
   // Indices must match weather.js's ICON_SUNNY..ICON_HEAVY_SNOW ordering.
   uint32_t weather_resource_ids[WEATHER_ICON_COUNT] = {

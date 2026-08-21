@@ -324,6 +324,25 @@ static GDrawCommandImage *s_heart_icon_image;
 static GBitmap *s_battery_icon_bitmaps[BATTERY_ICON_LEVEL_COUNT];
 static GBitmap *s_battery_icon_charging_bitmap;
 
+// Keys for persisting the settings below to the watch's own storage, so
+// they survive an app relaunch (leaving to the menu/another app and coming
+// back) without depending on the phone resending them over AppMessage --
+// see inbox_received_callback (which persist_write_*s each one right after
+// applying it) and load_persisted_settings (which restores them in init()).
+// One key per setting below, values arbitrary but stable.
+enum {
+  PERSIST_KEY_TOP_SLOT = 1,
+  PERSIST_KEY_BOTTOM_SLOT,
+  PERSIST_KEY_LEFT_SLOT,
+  PERSIST_KEY_RIGHT_SLOT,
+  PERSIST_KEY_USE_FAHRENHEIT,
+  PERSIST_KEY_USE_24H_TIME,
+  PERSIST_KEY_ANIMATIONS_ENABLED,
+  PERSIST_KEY_COLOR_BACKGROUND,
+  PERSIST_KEY_COLOR_TEXT,
+  PERSIST_KEY_COLOR_ACCENT,
+};
+
 static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
 static SlotType s_left_slot = SLOT_HEART;
@@ -336,8 +355,9 @@ static bool s_use_24h_time = true;
 // for the Dark/Light preset picker); accent only ever highlights the hour
 // row (see draw_time), everything else -- date, minutes, badge icons/text,
 // corner brackets -- uses the text color. Defaults here match this repo's
-// shipped Dark preset and are overridden by inbox_received_callback once
-// Clay sends real values, same as the other settings below.
+// shipped Dark preset and are overridden by load_persisted_settings (if a
+// prior save exists) or inbox_received_callback (once Clay sends real
+// values), same as the other settings below.
 static GColor s_color_background;
 static GColor s_color_text;
 static GColor s_color_accent;
@@ -2213,31 +2233,37 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *top_slot_tuple = dict_find(iterator, MESSAGE_KEY_topSlotType);
   if (top_slot_tuple) {
     s_top_slot = (SlotType)atoi(top_slot_tuple->value->cstring);
+    persist_write_int(PERSIST_KEY_TOP_SLOT, s_top_slot);
   }
 
   Tuple *bottom_slot_tuple = dict_find(iterator, MESSAGE_KEY_bottomSlotType);
   if (bottom_slot_tuple) {
     s_bottom_slot = (SlotType)atoi(bottom_slot_tuple->value->cstring);
+    persist_write_int(PERSIST_KEY_BOTTOM_SLOT, s_bottom_slot);
   }
 
   Tuple *left_slot_tuple = dict_find(iterator, MESSAGE_KEY_leftSlotType);
   if (left_slot_tuple) {
     s_left_slot = (SlotType)atoi(left_slot_tuple->value->cstring);
+    persist_write_int(PERSIST_KEY_LEFT_SLOT, s_left_slot);
   }
 
   Tuple *right_slot_tuple = dict_find(iterator, MESSAGE_KEY_rightSlotType);
   if (right_slot_tuple) {
     s_right_slot = (SlotType)atoi(right_slot_tuple->value->cstring);
+    persist_write_int(PERSIST_KEY_RIGHT_SLOT, s_right_slot);
   }
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
   if (use_fahrenheit_tuple) {
     s_use_fahrenheit = use_fahrenheit_tuple->value->int32 != 0;
+    persist_write_bool(PERSIST_KEY_USE_FAHRENHEIT, s_use_fahrenheit);
   }
 
   Tuple *use_24h_tuple = dict_find(iterator, MESSAGE_KEY_use24HourTime);
   if (use_24h_tuple) {
     s_use_24h_time = use_24h_tuple->value->int32 != 0;
+    persist_write_bool(PERSIST_KEY_USE_24H_TIME, s_use_24h_time);
   }
 
   // Covers every animation currently on the face (the time-row glitch --
@@ -2253,6 +2279,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *animations_tuple = dict_find(iterator, MESSAGE_KEY_animationsEnabled);
   if (animations_tuple) {
     s_animations_enabled = animations_tuple->value->int32 != 0;
+    persist_write_bool(PERSIST_KEY_ANIMATIONS_ENABLED, s_animations_enabled);
     if (!s_animations_enabled) {
       if (s_time_anim_timer) {
         app_timer_cancel(s_time_anim_timer);
@@ -2353,6 +2380,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *bg_tuple = dict_find(iterator, MESSAGE_KEY_colorBackground);
   if (bg_tuple) {
     s_color_background = GColorFromHEX(bg_tuple->value->int32);
+    persist_write_int(PERSIST_KEY_COLOR_BACKGROUND, bg_tuple->value->int32);
     window_set_background_color(s_main_window, s_color_background);
     // Icon fills retint to background too (see retint_icons) -- a
     // background-only change needs its own re-retint, not just a text
@@ -2363,12 +2391,14 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *text_tuple = dict_find(iterator, MESSAGE_KEY_colorText);
   if (text_tuple) {
     s_color_text = GColorFromHEX(text_tuple->value->int32);
+    persist_write_int(PERSIST_KEY_COLOR_TEXT, text_tuple->value->int32);
     retint_icons(s_color_background, s_color_text);
   }
 
   Tuple *accent_tuple = dict_find(iterator, MESSAGE_KEY_colorAccent);
   if (accent_tuple) {
     s_color_accent = GColorFromHEX(accent_tuple->value->int32);
+    persist_write_int(PERSIST_KEY_COLOR_ACCENT, accent_tuple->value->int32);
   }
 
   layer_mark_dirty(s_canvas_layer);
@@ -2629,16 +2659,62 @@ static void main_window_unload(Window *window) {
   fonts_unload_custom_font(s_badge_font);
 }
 
+// Restores each setting inbox_received_callback previously persist_write_*d
+// (see the PERSIST_KEY_* enum), leaving the hardcoded defaults above in
+// place for any key that's never been saved (first-ever launch, or a
+// setting the user hasn't touched yet). Called from init(), before the
+// window is created, so main_window_load's first draw already reflects the
+// restored values instead of a hardcoded default that then flickers to the
+// real one once the phone gets around to resending it.
+static void load_persisted_settings() {
+  if (persist_exists(PERSIST_KEY_TOP_SLOT)) {
+    s_top_slot = (SlotType)persist_read_int(PERSIST_KEY_TOP_SLOT);
+  }
+  if (persist_exists(PERSIST_KEY_BOTTOM_SLOT)) {
+    s_bottom_slot = (SlotType)persist_read_int(PERSIST_KEY_BOTTOM_SLOT);
+  }
+  if (persist_exists(PERSIST_KEY_LEFT_SLOT)) {
+    s_left_slot = (SlotType)persist_read_int(PERSIST_KEY_LEFT_SLOT);
+  }
+  if (persist_exists(PERSIST_KEY_RIGHT_SLOT)) {
+    s_right_slot = (SlotType)persist_read_int(PERSIST_KEY_RIGHT_SLOT);
+  }
+  if (persist_exists(PERSIST_KEY_USE_FAHRENHEIT)) {
+    s_use_fahrenheit = persist_read_bool(PERSIST_KEY_USE_FAHRENHEIT);
+  }
+  if (persist_exists(PERSIST_KEY_USE_24H_TIME)) {
+    s_use_24h_time = persist_read_bool(PERSIST_KEY_USE_24H_TIME);
+  }
+  if (persist_exists(PERSIST_KEY_ANIMATIONS_ENABLED)) {
+    s_animations_enabled = persist_read_bool(PERSIST_KEY_ANIMATIONS_ENABLED);
+  }
+  // Stored as the same raw hex int Clay's color tuples send (see
+  // inbox_received_callback) so GColorFromHEX is the one place that
+  // converts it, whether the value just arrived over AppMessage or was
+  // read back from persistent storage.
+  if (persist_exists(PERSIST_KEY_COLOR_BACKGROUND)) {
+    s_color_background = GColorFromHEX(persist_read_int(PERSIST_KEY_COLOR_BACKGROUND));
+  }
+  if (persist_exists(PERSIST_KEY_COLOR_TEXT)) {
+    s_color_text = GColorFromHEX(persist_read_int(PERSIST_KEY_COLOR_TEXT));
+  }
+  if (persist_exists(PERSIST_KEY_COLOR_ACCENT)) {
+    s_color_accent = GColorFromHEX(persist_read_int(PERSIST_KEY_COLOR_ACCENT));
+  }
+}
+
 static void init() {
   // Seeds draw_glitch_row's rand() calls -- doesn't need to be
   // cryptographically random, just different from one launch to the next.
   srand((unsigned int)time(NULL));
 
-  // Light preset defaults (see custom-clay.js); overridden once Clay sends
-  // real values via inbox_received_callback, same as the other settings.
+  // Light preset defaults (see custom-clay.js); overridden by
+  // load_persisted_settings() below if a prior save exists, or by
+  // inbox_received_callback once Clay sends real values otherwise.
   s_color_background = GColorWhite;
   s_color_text = GColorBlack;
   s_color_accent = GColorFromRGB(0, 85, 170);
+  load_persisted_settings();
 
   s_main_window = window_create();
   window_set_background_color(s_main_window, s_color_background);

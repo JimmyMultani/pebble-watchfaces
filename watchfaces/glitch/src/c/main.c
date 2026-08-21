@@ -1982,6 +1982,59 @@ static void request_weather_update() {
   app_message_outbox_send();
 }
 
+// Cancels every weather-icon animation timer, regardless of which one (if
+// any) is currently running, and resets every step back to -1 (at rest).
+// Shared by main_window_unload, the animationsEnabled-off path in
+// inbox_received_callback, and every start_weather_*_animation() function
+// below -- each of the latter calls this before starting its own timer, so
+// that changing weather icons mid-animation can't leave a previous icon's
+// animation running (and forcing pointless redraws) after a new icon has
+// already taken its place; only one weather-icon transition should ever be
+// animating at a time, matching inbox_received_callback's own icon-changed
+// dispatch, which only ever starts one of the 8 per incoming update.
+static void cancel_all_weather_anim_timers(void) {
+  if (s_weather_anim_timer) {
+    app_timer_cancel(s_weather_anim_timer);
+    s_weather_anim_timer = NULL;
+  }
+  s_weather_ray_grow_step = -1;
+  if (s_weather_partly_cloudy_anim_timer) {
+    app_timer_cancel(s_weather_partly_cloudy_anim_timer);
+    s_weather_partly_cloudy_anim_timer = NULL;
+  }
+  s_weather_partly_cloudy_anim_step = -1;
+  if (s_weather_light_rain_anim_timer) {
+    app_timer_cancel(s_weather_light_rain_anim_timer);
+    s_weather_light_rain_anim_timer = NULL;
+  }
+  s_weather_light_rain_anim_step = -1;
+  if (s_weather_heavy_rain_anim_timer) {
+    app_timer_cancel(s_weather_heavy_rain_anim_timer);
+    s_weather_heavy_rain_anim_timer = NULL;
+  }
+  s_weather_heavy_rain_anim_step = -1;
+  if (s_weather_light_snow_anim_timer) {
+    app_timer_cancel(s_weather_light_snow_anim_timer);
+    s_weather_light_snow_anim_timer = NULL;
+  }
+  s_weather_light_snow_anim_step = -1;
+  if (s_weather_heavy_snow_anim_timer) {
+    app_timer_cancel(s_weather_heavy_snow_anim_timer);
+    s_weather_heavy_snow_anim_timer = NULL;
+  }
+  s_weather_heavy_snow_anim_step = -1;
+  if (s_weather_cloudy_anim_timer) {
+    app_timer_cancel(s_weather_cloudy_anim_timer);
+    s_weather_cloudy_anim_timer = NULL;
+  }
+  s_weather_cloudy_anim_step = -1;
+  if (s_weather_generic_anim_timer) {
+    app_timer_cancel(s_weather_generic_anim_timer);
+    s_weather_generic_anim_timer = NULL;
+  }
+  s_weather_generic_anim_step = -1;
+}
+
 static void weather_anim_timer_callback(void *context) {
   s_weather_anim_timer = NULL;
   if (s_weather_ray_grow_step >= 0) s_weather_ray_grow_step++;
@@ -2000,10 +2053,9 @@ static void weather_anim_timer_callback(void *context) {
 // instantly (issue #58's remaining icons).
 static void start_weather_ray_grow_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_ray_grow_step = 0;
-  if (!s_weather_anim_timer) {
-    s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
-  }
+  s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_anim_timer_callback/start_weather_ray_grow_animation
@@ -2028,11 +2080,10 @@ static void weather_partly_cloudy_anim_timer_callback(void *context) {
 
 static void start_weather_partly_cloudy_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_partly_cloudy_anim_step = 0;
-  if (!s_weather_partly_cloudy_anim_timer) {
-    s_weather_partly_cloudy_anim_timer = app_timer_register(
-        WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
-  }
+  s_weather_partly_cloudy_anim_timer = app_timer_register(
+      WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_partly_cloudy_anim_timer_callback/
@@ -2057,11 +2108,10 @@ static void weather_light_rain_anim_timer_callback(void *context) {
 
 static void start_weather_light_rain_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_light_rain_anim_step = 0;
-  if (!s_weather_light_rain_anim_timer) {
-    s_weather_light_rain_anim_timer = app_timer_register(
-        WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
-  }
+  s_weather_light_rain_anim_timer = app_timer_register(
+      WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_light_rain_anim_timer_callback/
@@ -2086,11 +2136,10 @@ static void weather_heavy_rain_anim_timer_callback(void *context) {
 
 static void start_weather_heavy_rain_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_heavy_rain_anim_step = 0;
-  if (!s_weather_heavy_rain_anim_timer) {
-    s_weather_heavy_rain_anim_timer = app_timer_register(
-        WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
-  }
+  s_weather_heavy_rain_anim_timer = app_timer_register(
+      WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_light_rain_anim_timer_callback/
@@ -2114,11 +2163,10 @@ static void weather_light_snow_anim_timer_callback(void *context) {
 
 static void start_weather_light_snow_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_light_snow_anim_step = 0;
-  if (!s_weather_light_snow_anim_timer) {
-    s_weather_light_snow_anim_timer = app_timer_register(
-        WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
-  }
+  s_weather_light_snow_anim_timer = app_timer_register(
+      WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_light_snow_anim_timer_callback/
@@ -2143,11 +2191,10 @@ static void weather_heavy_snow_anim_timer_callback(void *context) {
 
 static void start_weather_heavy_snow_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_heavy_snow_anim_step = 0;
-  if (!s_weather_heavy_snow_anim_timer) {
-    s_weather_heavy_snow_anim_timer = app_timer_register(
-        WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
-  }
+  s_weather_heavy_snow_anim_timer = app_timer_register(
+      WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_heavy_snow_anim_timer_callback/
@@ -2171,11 +2218,10 @@ static void weather_cloudy_anim_timer_callback(void *context) {
 
 static void start_weather_cloudy_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_cloudy_anim_step = 0;
-  if (!s_weather_cloudy_anim_timer) {
-    s_weather_cloudy_anim_timer = app_timer_register(
-        WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
-  }
+  s_weather_cloudy_anim_timer = app_timer_register(
+      WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
 }
 
 // Mirrors weather_cloudy_anim_timer_callback/start_weather_cloudy_animation
@@ -2199,11 +2245,10 @@ static void weather_generic_anim_timer_callback(void *context) {
 
 static void start_weather_generic_animation() {
   if (!s_animations_enabled) return;
+  cancel_all_weather_anim_timers();
   s_weather_generic_anim_step = 0;
-  if (!s_weather_generic_anim_timer) {
-    s_weather_generic_anim_timer = app_timer_register(
-        WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
-  }
+  s_weather_generic_anim_timer = app_timer_register(
+      WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
 }
 
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
@@ -2265,46 +2310,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
         s_heart_anim_timer = NULL;
       }
       s_heart_pulse_step = -1;
-      if (s_weather_anim_timer) {
-        app_timer_cancel(s_weather_anim_timer);
-        s_weather_anim_timer = NULL;
-      }
-      s_weather_ray_grow_step = -1;
-      if (s_weather_partly_cloudy_anim_timer) {
-        app_timer_cancel(s_weather_partly_cloudy_anim_timer);
-        s_weather_partly_cloudy_anim_timer = NULL;
-      }
-      s_weather_partly_cloudy_anim_step = -1;
-      if (s_weather_light_rain_anim_timer) {
-        app_timer_cancel(s_weather_light_rain_anim_timer);
-        s_weather_light_rain_anim_timer = NULL;
-      }
-      s_weather_light_rain_anim_step = -1;
-      if (s_weather_heavy_rain_anim_timer) {
-        app_timer_cancel(s_weather_heavy_rain_anim_timer);
-        s_weather_heavy_rain_anim_timer = NULL;
-      }
-      s_weather_heavy_rain_anim_step = -1;
-      if (s_weather_light_snow_anim_timer) {
-        app_timer_cancel(s_weather_light_snow_anim_timer);
-        s_weather_light_snow_anim_timer = NULL;
-      }
-      s_weather_light_snow_anim_step = -1;
-      if (s_weather_heavy_snow_anim_timer) {
-        app_timer_cancel(s_weather_heavy_snow_anim_timer);
-        s_weather_heavy_snow_anim_timer = NULL;
-      }
-      s_weather_heavy_snow_anim_step = -1;
-      if (s_weather_cloudy_anim_timer) {
-        app_timer_cancel(s_weather_cloudy_anim_timer);
-        s_weather_cloudy_anim_timer = NULL;
-      }
-      s_weather_cloudy_anim_step = -1;
-      if (s_weather_generic_anim_timer) {
-        app_timer_cancel(s_weather_generic_anim_timer);
-        s_weather_generic_anim_timer = NULL;
-      }
-      s_weather_generic_anim_step = -1;
+      cancel_all_weather_anim_timers();
     }
   }
 
@@ -2583,38 +2589,7 @@ static void main_window_unload(Window *window) {
     app_timer_cancel(s_heart_anim_timer);
     s_heart_anim_timer = NULL;
   }
-  if (s_weather_anim_timer) {
-    app_timer_cancel(s_weather_anim_timer);
-    s_weather_anim_timer = NULL;
-  }
-  if (s_weather_partly_cloudy_anim_timer) {
-    app_timer_cancel(s_weather_partly_cloudy_anim_timer);
-    s_weather_partly_cloudy_anim_timer = NULL;
-  }
-  if (s_weather_light_rain_anim_timer) {
-    app_timer_cancel(s_weather_light_rain_anim_timer);
-    s_weather_light_rain_anim_timer = NULL;
-  }
-  if (s_weather_heavy_rain_anim_timer) {
-    app_timer_cancel(s_weather_heavy_rain_anim_timer);
-    s_weather_heavy_rain_anim_timer = NULL;
-  }
-  if (s_weather_light_snow_anim_timer) {
-    app_timer_cancel(s_weather_light_snow_anim_timer);
-    s_weather_light_snow_anim_timer = NULL;
-  }
-  if (s_weather_heavy_snow_anim_timer) {
-    app_timer_cancel(s_weather_heavy_snow_anim_timer);
-    s_weather_heavy_snow_anim_timer = NULL;
-  }
-  if (s_weather_cloudy_anim_timer) {
-    app_timer_cancel(s_weather_cloudy_anim_timer);
-    s_weather_cloudy_anim_timer = NULL;
-  }
-  if (s_weather_generic_anim_timer) {
-    app_timer_cancel(s_weather_generic_anim_timer);
-    s_weather_generic_anim_timer = NULL;
-  }
+  cancel_all_weather_anim_timers();
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {
     gdraw_command_image_destroy(s_weather_icon_images[i]);

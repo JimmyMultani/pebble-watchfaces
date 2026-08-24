@@ -97,7 +97,7 @@
 // (outline + a small shading detail line, see
 // WEATHER_PARTLY_CLOUDY_CLOUD_DETAIL) scales up from a shrunk copy to full
 // size, anchored on the cloud's own bounding-box center. One shared step
-// drives both tables (see s_weather_partly_cloudy_anim_step) rather than
+// drives both tables (see s_weather_anim_step) rather than
 // two independent animations, so the rays (receding) and the cloud
 // (arriving) always move together rather than competing for attention --
 // unlike sunny, where only the rays move.
@@ -231,7 +231,7 @@
 // (WEATHER_HEAVY_SNOW_ROW_B_DELAY/_C_DELAY) and the rain/snow fall-in
 // percent table (WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT/_STEP_COUNT/
 // _OFFSET_PX) -- all reused directly, not redefined. One shared step
-// counter drives both (see s_weather_generic_anim_step), same "one clock,
+// counter drives both (see s_weather_anim_step), same "one clock,
 // multiple tables" convention as partly-cloudy's rays+cloud, sized to the
 // marks' longer 9-step cascade. Unlike every rain/snow icon, this icon's
 // default document order already put the marks *after* the cloud (marks
@@ -388,56 +388,49 @@ static AppTimer *s_heart_anim_timer = NULL;
 // there's no prior displayed value to have "changed" from yet. See
 // update_heart_rate_data.
 static bool s_heart_rate_initialized = false;
-// -1 = at rest (draw_icon_in_rect leaves every ray at its real resting
-// length); 0..WEATHER_RAY_GROW_STEP_COUNT-1 = mid-grow, indexing
-// WEATHER_RAY_GROW_PERCENT. Same disable/reset handling as the heart pulse
-// step above -- see inbox_received_callback. No "first reading" suppression
-// needed here the way s_heart_rate_initialized suppresses heart's pulse --
-// s_weather_icon_index already defaults to WEATHER_ICON_INDEX_SUNNY (0), so
-// a launch-time icon that's already sunny naturally reads as "unchanged"
-// the first time real weather data confirms it.
-static int s_weather_ray_grow_step = -1;
+// Per-icon step count/interval for whichever weather-icon animation is
+// currently running, indexed by WEATHER_ICON_INDEX_* -- see
+// s_weather_anim_icon_index below and weather_anim_timer_callback, which
+// looks up both tables to know when to stop and how long to wait for the
+// next frame.
+static const int16_t WEATHER_ANIM_STEP_COUNT[WEATHER_ICON_COUNT] = {
+  WEATHER_RAY_GROW_STEP_COUNT,            // WEATHER_ICON_INDEX_SUNNY
+  WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT,  // WEATHER_ICON_INDEX_PARTLY_CLOUDY
+  WEATHER_CLOUDY_ANIM_STEP_COUNT,         // WEATHER_ICON_INDEX_CLOUDY
+  WEATHER_GENERIC_ANIM_STEP_COUNT,        // WEATHER_ICON_INDEX_GENERIC
+  WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT,     // WEATHER_ICON_INDEX_LIGHT_RAIN
+  WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT,     // WEATHER_ICON_INDEX_HEAVY_RAIN
+  WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT,     // WEATHER_ICON_INDEX_LIGHT_SNOW
+  WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT,     // WEATHER_ICON_INDEX_HEAVY_SNOW
+};
+static const uint16_t WEATHER_ANIM_INTERVAL_MS[WEATHER_ICON_COUNT] = {
+  WEATHER_RAY_GROW_INTERVAL_MS,
+  WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS,
+  WEATHER_CLOUDY_ANIM_INTERVAL_MS,
+  WEATHER_GENERIC_ANIM_INTERVAL_MS,
+  WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS,
+  WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS,
+  WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS,
+  WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS,
+};
+
+// -1 = at rest (whichever weather icon is currently drawn leaves all its
+// animated geometry at native resting state); 0..step_count-1 = mid-
+// animation, indexing that icon's own percent/state table (e.g.
+// WEATHER_RAY_GROW_PERCENT, weather_light_rain_drop_state). Shared by all
+// 8 weather-icon animations rather than one step per icon: only one of the
+// 8 can legitimately be running at a time (start_weather_animation calls
+// cancel_all_weather_anim_timers first, matching inbox_received_callback's
+// icon dispatch, which only ever starts one animation per incoming
+// update), so a per-icon draw function is only ever called while this step
+// belongs to that same icon.
+static int s_weather_anim_step = -1;
+// Which WEATHER_ICON_INDEX_* the running (or just-finished) animation
+// belongs to -- selects the row of WEATHER_ANIM_STEP_COUNT/
+// WEATHER_ANIM_INTERVAL_MS to use in weather_anim_timer_callback. Stale/
+// meaningless whenever s_weather_anim_step < 0.
+static int s_weather_anim_icon_index = -1;
 static AppTimer *s_weather_anim_timer = NULL;
-// -1 = at rest (draw_icon_in_rect leaves every ray/cloud point at native
-// rest geometry); 0..WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT-1 = mid-
-// animation, indexing WEATHER_PARTLY_CLOUDY_RAY_PERCENT /
-// WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT together -- one shared step drives
-// both tables since rays and cloud move on the same single-phase timeline
-// (see draw_icon_in_rect). Same disable/reset handling as the sunny grow
-// step above.
-static int s_weather_partly_cloudy_anim_step = -1;
-static AppTimer *s_weather_partly_cloudy_anim_timer = NULL;
-// -1 = at rest (draw_icon_in_rect leaves every drop visible at native rest
-// length); 0..WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT-1 = mid-animation, shared
-// by both drop rows -- see weather_light_rain_drop_state, which derives
-// each row's own local step (and therefore its hidden/visible/percent
-// state) from this single counter. Same disable/reset handling as the
-// steps above.
-static int s_weather_light_rain_anim_step = -1;
-static AppTimer *s_weather_light_rain_anim_timer = NULL;
-// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
-// see weather_heavy_rain_streak_state, which derives each row's own local
-// step from this single counter the same way.
-static int s_weather_heavy_rain_anim_step = -1;
-static AppTimer *s_weather_heavy_rain_anim_timer = NULL;
-// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
-// see weather_light_snow_flake_state, which derives each row's own local
-// step from this single counter the same way.
-static int s_weather_light_snow_anim_step = -1;
-static AppTimer *s_weather_light_snow_anim_timer = NULL;
-static int s_weather_heavy_snow_anim_step = -1;
-static AppTimer *s_weather_heavy_snow_anim_timer = NULL;
-// Mirrors s_weather_light_rain_anim_step/s_weather_light_rain_anim_timer --
-// see weather_cloudy_lobe_state, which derives each lobe's own local step
-// from this single counter the same way.
-static int s_weather_cloudy_anim_step = -1;
-static AppTimer *s_weather_cloudy_anim_timer = NULL;
-// Drives both weather_generic_ray_percent (bounce) and
-// weather_generic_mark_state (fall cascade) -- see the
-// WEATHER_ICON_INDEX_GENERIC comment above for why one shared counter runs
-// both, same convention as s_weather_partly_cloudy_anim_step.
-static int s_weather_generic_anim_step = -1;
-static AppTimer *s_weather_generic_anim_timer = NULL;
 
 static const char *MONTH_ABBR[] = {
   "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -537,10 +530,10 @@ static const int16_t WEATHER_RAY_GROW_PERCENT[WEATHER_RAY_GROW_STEP_COUNT] = {
 };
 
 static int16_t weather_ray_grow_percent(void) {
-  if (s_weather_ray_grow_step < 0 || s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT) {
+  if (s_weather_anim_step < 0 || s_weather_anim_step >= WEATHER_RAY_GROW_STEP_COUNT) {
     return 100;
   }
-  return WEATHER_RAY_GROW_PERCENT[s_weather_ray_grow_step];
+  return WEATHER_RAY_GROW_PERCENT[s_weather_anim_step];
 }
 
 // gdraw_command_get_point/set_point expose a precise-path command's points
@@ -614,7 +607,7 @@ static const GPoint WEATHER_PARTLY_CLOUDY_CLOUD_ANCHOR = { 13, 19 };
 
 // Percent-extended (>100 overshoots past resting length) for each ray
 // step, and percent-of-full-size for the cloud scaling in over the same
-// steps -- see s_weather_partly_cloudy_anim_step. Rays start overextended
+// steps -- see s_weather_anim_step. Rays start overextended
 // and settle down to rest; the cloud starts shrunk and grows up to rest,
 // on the same timeline, so both read as "coming to rest" simultaneously.
 // Neither table needs a final 100 entry -- same convention as
@@ -629,19 +622,19 @@ static const int16_t WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT[WEATHER_PARTLY_CLOUDY_A
 };
 
 static int16_t weather_partly_cloudy_ray_percent(void) {
-  if (s_weather_partly_cloudy_anim_step < 0 ||
-      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
+  if (s_weather_anim_step < 0 ||
+      s_weather_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
     return 100;
   }
-  return WEATHER_PARTLY_CLOUDY_RAY_PERCENT[s_weather_partly_cloudy_anim_step];
+  return WEATHER_PARTLY_CLOUDY_RAY_PERCENT[s_weather_anim_step];
 }
 
 static int16_t weather_partly_cloudy_cloud_percent(void) {
-  if (s_weather_partly_cloudy_anim_step < 0 ||
-      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
+  if (s_weather_anim_step < 0 ||
+      s_weather_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
     return 100;
   }
-  return WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT[s_weather_partly_cloudy_anim_step];
+  return WEATHER_PARTLY_CLOUDY_CLOUD_PERCENT[s_weather_anim_step];
 }
 
 // Shared by both the cloud outline and its detail line (see
@@ -711,18 +704,18 @@ static const int16_t WEATHER_LIGHT_RAIN_DROP_FALL_PERCENT[WEATHER_LIGHT_RAIN_DRO
 
 // Derives one drop's hidden/visible state and fall-progress percent (0 =
 // still at its starting offset behind the cloud, 100 = at rest) from the
-// single shared s_weather_light_rain_anim_step counter -- row B's local
+// single shared s_weather_anim_step counter -- row B's local
 // step is just the shared step minus its delay, so both rows run the
 // exact same hidden -> fall -> rest sequence, just offset in time. At rest
-// (s_weather_light_rain_anim_step == -1) every drop is simply visible at
+// (s_weather_anim_step == -1) every drop is simply visible at
 // its resting position, same as every other weather icon's idle state.
 static void weather_light_rain_drop_state(int drop_index, bool *visible, int16_t *percent) {
-  if (s_weather_light_rain_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     return;
   }
-  int local_step = s_weather_light_rain_anim_step -
+  int local_step = s_weather_anim_step -
       (WEATHER_LIGHT_RAIN_DROP_IS_ROW_B[drop_index] ? WEATHER_LIGHT_RAIN_ROW_B_DELAY : 0);
   if (local_step <= 0) {
     *visible = false;
@@ -786,12 +779,12 @@ static const int16_t WEATHER_HEAVY_RAIN_STREAK_FALL_PERCENT[WEATHER_HEAVY_RAIN_S
 // Mirrors weather_light_rain_drop_state exactly, just against the heavy-rain
 // streak table/row grouping/shared step above.
 static void weather_heavy_rain_streak_state(int streak_index, bool *visible, int16_t *percent) {
-  if (s_weather_heavy_rain_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     return;
   }
-  int local_step = s_weather_heavy_rain_anim_step -
+  int local_step = s_weather_anim_step -
       (WEATHER_HEAVY_RAIN_STREAK_IS_ROW_B[streak_index] ? WEATHER_HEAVY_RAIN_ROW_B_DELAY : 0);
   if (local_step <= 0) {
     *visible = false;
@@ -875,13 +868,13 @@ static const int16_t WEATHER_LIGHT_SNOW_FLAKE_SWAY_PX[WEATHER_LIGHT_SNOW_FLAKE_F
 // or at rest), same as percent's own hidden/rest handling.
 static void weather_light_snow_flake_state(
     int flake_index, bool *visible, int16_t *percent, int16_t *sway_px) {
-  if (s_weather_light_snow_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     *sway_px = 0;
     return;
   }
-  int local_step = s_weather_light_snow_anim_step -
+  int local_step = s_weather_anim_step -
       (WEATHER_LIGHT_SNOW_FLAKE_IS_ROW_B[flake_index] ? WEATHER_LIGHT_SNOW_ROW_B_DELAY : 0);
   if (local_step <= 0) {
     *visible = false;
@@ -944,13 +937,13 @@ static const int16_t WEATHER_HEAVY_SNOW_FLAKE_DELAY[WEATHER_HEAVY_SNOW_FLAKE_COU
 // switch, since there are 3 waves here rather than 2.
 static void weather_heavy_snow_flake_state(
     int flake_index, bool *visible, int16_t *percent, int16_t *sway_px) {
-  if (s_weather_heavy_snow_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     *sway_px = 0;
     return;
   }
-  int local_step = s_weather_heavy_snow_anim_step - WEATHER_HEAVY_SNOW_FLAKE_DELAY[flake_index];
+  int local_step = s_weather_anim_step - WEATHER_HEAVY_SNOW_FLAKE_DELAY[flake_index];
   if (local_step <= 0) {
     *visible = false;
     *percent = 0;
@@ -1002,16 +995,16 @@ static const GPoint WEATHER_CLOUDY_BACK_DETAIL[2] = {
 
 // Derives one lobe's hidden/visible state and drift-progress percent (0 =
 // still at its starting offset corner, 100 = at rest) from the single
-// shared s_weather_cloudy_anim_step counter -- mirrors
+// shared s_weather_anim_step counter -- mirrors
 // weather_light_rain_drop_state exactly, just with the front lobe delayed
 // behind the back lobe instead of a row-B boolean.
 static void weather_cloudy_lobe_state(bool is_front, bool *visible, int16_t *percent) {
-  if (s_weather_cloudy_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     return;
   }
-  int local_step = s_weather_cloudy_anim_step - (is_front ? WEATHER_CLOUDY_LOBE_B_DELAY : 0);
+  int local_step = s_weather_anim_step - (is_front ? WEATHER_CLOUDY_LOBE_B_DELAY : 0);
   if (local_step <= 0) {
     *visible = false;
     *percent = 0;
@@ -1093,7 +1086,7 @@ static const uint8_t WEATHER_GENERIC_RAY_OUTER_IDX[WEATHER_GENERIC_RAY_COUNT] = 
   0, 0,
 };
 
-// Percent grown for each step of the shared s_weather_generic_anim_step
+// Percent grown for each step of the shared s_weather_anim_step
 // counter -- the first 5 entries are WEATHER_RAY_GROW_PERCENT verbatim
 // (sunny's own bounce), the remaining entries hold at 100 (rest) while the
 // marks' longer cascade (see WEATHER_GENERIC_MARK_DELAY below) keeps
@@ -1104,11 +1097,11 @@ static const int16_t WEATHER_GENERIC_RAY_PERCENT[WEATHER_GENERIC_ANIM_STEP_COUNT
 };
 
 static int16_t weather_generic_ray_percent(void) {
-  if (s_weather_generic_anim_step < 0 ||
-      s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT) {
+  if (s_weather_anim_step < 0 ||
+      s_weather_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT) {
     return 100;
   }
-  return WEATHER_GENERIC_RAY_PERCENT[s_weather_generic_anim_step];
+  return WEATHER_GENERIC_RAY_PERCENT[s_weather_anim_step];
 }
 
 // weather-generic.pdc's 3 drizzle marks -- post-reorder command indices 3
@@ -1140,12 +1133,12 @@ static const int16_t WEATHER_GENERIC_MARK_DELAY[WEATHER_GENERIC_MARK_COUNT] = {
 // from WEATHER_GENERIC_MARK_DELAY's 3-wave lookup instead of a boolean
 // front/back split.
 static void weather_generic_mark_state(int mark_index, bool *visible, int16_t *percent) {
-  if (s_weather_generic_anim_step < 0) {
+  if (s_weather_anim_step < 0) {
     *visible = true;
     *percent = 100;
     return;
   }
-  int local_step = s_weather_generic_anim_step - WEATHER_GENERIC_MARK_DELAY[mark_index];
+  int local_step = s_weather_anim_step - WEATHER_GENERIC_MARK_DELAY[mark_index];
   if (local_step <= 0) {
     *visible = false;
     *percent = 0;
@@ -1205,7 +1198,7 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
         gdraw_command_set_stroke_color(pulse_stroke, pulsing ? s_color_text : GColorClear);
       }
     } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_SUNNY]) {
-      // Unconditional every draw (not just while s_weather_ray_grow_step is
+      // Unconditional every draw (not just while s_weather_anim_step is
       // mid-grow) for the same reason the heart's pulse-stroke toggle above
       // is unconditional -- it's what guarantees every ray is back at its
       // real resting length the instant the animation ends or gets reset
@@ -1424,7 +1417,7 @@ static void draw_icon_in_rect(GContext *ctx, Icon icon, GRect frame) {
     } else if (icon.pdc == s_weather_icon_images[WEATHER_ICON_INDEX_GENERIC]) {
       // Combines sunny's ray-bounce block above and the rain/snow fall-in
       // blocks above, both driven off the single shared
-      // s_weather_generic_anim_step counter -- same "one shared step,
+      // s_weather_anim_step counter -- same "one shared step,
       // multiple tables" convention as partly-cloudy's rays+cloud block.
       // Unconditional every draw, same reasoning as every other animated
       // weather icon's block above.
@@ -2002,273 +1995,49 @@ static void request_weather_update() {
   app_message_outbox_send();
 }
 
-// Cancels every weather-icon animation timer, regardless of which one (if
-// any) is currently running, and resets every step back to -1 (at rest).
-// Shared by main_window_unload, the animationsEnabled-off path in
-// inbox_received_callback, and every start_weather_*_animation() function
-// below -- each of the latter calls this before starting its own timer, so
-// that changing weather icons mid-animation can't leave a previous icon's
-// animation running (and forcing pointless redraws) after a new icon has
-// already taken its place; only one weather-icon transition should ever be
-// animating at a time, matching inbox_received_callback's own icon-changed
-// dispatch, which only ever starts one of the 8 per incoming update.
+// Cancels the weather-icon animation timer, if one is currently running,
+// and resets the shared step back to -1 (at rest). Shared by
+// main_window_unload, the animationsEnabled-off path in
+// inbox_received_callback, and start_weather_animation() below, which
+// calls this before starting its own timer, so that changing weather icons
+// mid-animation can't leave a previous icon's animation running (and
+// forcing pointless redraws) after a new icon has already taken its place;
+// only one weather-icon transition should ever be animating at a time,
+// matching inbox_received_callback's own icon-changed dispatch, which only
+// ever starts one animation per incoming update.
 static void cancel_all_weather_anim_timers(void) {
   if (s_weather_anim_timer) {
     app_timer_cancel(s_weather_anim_timer);
     s_weather_anim_timer = NULL;
   }
-  s_weather_ray_grow_step = -1;
-  if (s_weather_partly_cloudy_anim_timer) {
-    app_timer_cancel(s_weather_partly_cloudy_anim_timer);
-    s_weather_partly_cloudy_anim_timer = NULL;
-  }
-  s_weather_partly_cloudy_anim_step = -1;
-  if (s_weather_light_rain_anim_timer) {
-    app_timer_cancel(s_weather_light_rain_anim_timer);
-    s_weather_light_rain_anim_timer = NULL;
-  }
-  s_weather_light_rain_anim_step = -1;
-  if (s_weather_heavy_rain_anim_timer) {
-    app_timer_cancel(s_weather_heavy_rain_anim_timer);
-    s_weather_heavy_rain_anim_timer = NULL;
-  }
-  s_weather_heavy_rain_anim_step = -1;
-  if (s_weather_light_snow_anim_timer) {
-    app_timer_cancel(s_weather_light_snow_anim_timer);
-    s_weather_light_snow_anim_timer = NULL;
-  }
-  s_weather_light_snow_anim_step = -1;
-  if (s_weather_heavy_snow_anim_timer) {
-    app_timer_cancel(s_weather_heavy_snow_anim_timer);
-    s_weather_heavy_snow_anim_timer = NULL;
-  }
-  s_weather_heavy_snow_anim_step = -1;
-  if (s_weather_cloudy_anim_timer) {
-    app_timer_cancel(s_weather_cloudy_anim_timer);
-    s_weather_cloudy_anim_timer = NULL;
-  }
-  s_weather_cloudy_anim_step = -1;
-  if (s_weather_generic_anim_timer) {
-    app_timer_cancel(s_weather_generic_anim_timer);
-    s_weather_generic_anim_timer = NULL;
-  }
-  s_weather_generic_anim_step = -1;
+  s_weather_anim_step = -1;
 }
 
 static void weather_anim_timer_callback(void *context) {
   s_weather_anim_timer = NULL;
-  if (s_weather_ray_grow_step >= 0) s_weather_ray_grow_step++;
+  if (s_weather_anim_step >= 0) s_weather_anim_step++;
   layer_mark_dirty(s_canvas_layer);
-  bool grow_done = s_weather_ray_grow_step < 0 || s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT;
-  if (s_weather_ray_grow_step >= WEATHER_RAY_GROW_STEP_COUNT) s_weather_ray_grow_step = -1;
-  if (!grow_done) {
-    s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
-  }
-}
-
-// Only sunny, partly-cloudy, and light-rain have dedicated animations so
-// far -- see inbox_received_callback, which calls this only when the
-// incoming icon index differs from the current one *and* the new one is
-// WEATHER_ICON_INDEX_SUNNY. The remaining weather icon changes still swap
-// instantly (issue #58's remaining icons).
-static void start_weather_ray_grow_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_ray_grow_step = 0;
-  s_weather_anim_timer = app_timer_register(WEATHER_RAY_GROW_INTERVAL_MS, weather_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_anim_timer_callback/start_weather_ray_grow_animation
-// above but for partly-cloudy's single shared step (see
-// s_weather_partly_cloudy_anim_step) -- its own dedicated AppTimer rather
-// than reusing sunny's, matching this repo's one-concern-one-timer
-// convention (compare the separate heart-pulse and time-glitch timers).
-static void weather_partly_cloudy_anim_timer_callback(void *context) {
-  s_weather_partly_cloudy_anim_timer = NULL;
-  if (s_weather_partly_cloudy_anim_step >= 0) s_weather_partly_cloudy_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_partly_cloudy_anim_step < 0 ||
-      s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT;
-  if (s_weather_partly_cloudy_anim_step >= WEATHER_PARTLY_CLOUDY_ANIM_STEP_COUNT) {
-    s_weather_partly_cloudy_anim_step = -1;
-  }
+  int16_t step_count = WEATHER_ANIM_STEP_COUNT[s_weather_anim_icon_index];
+  bool done = s_weather_anim_step < 0 || s_weather_anim_step >= step_count;
+  if (s_weather_anim_step >= step_count) s_weather_anim_step = -1;
   if (!done) {
-    s_weather_partly_cloudy_anim_timer = app_timer_register(
-        WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
+    s_weather_anim_timer = app_timer_register(
+        WEATHER_ANIM_INTERVAL_MS[s_weather_anim_icon_index], weather_anim_timer_callback, NULL);
   }
 }
 
-static void start_weather_partly_cloudy_animation() {
+// Starts the animation for icon_index (a WEATHER_ICON_INDEX_* constant) --
+// see inbox_received_callback, which calls this only when the incoming
+// icon index differs from the current one. All 8 weather icons share this
+// one state machine; WEATHER_ANIM_STEP_COUNT/WEATHER_ANIM_INTERVAL_MS
+// supply each icon's own timing.
+static void start_weather_animation(int icon_index) {
   if (!s_animations_enabled) return;
   cancel_all_weather_anim_timers();
-  s_weather_partly_cloudy_anim_step = 0;
-  s_weather_partly_cloudy_anim_timer = app_timer_register(
-      WEATHER_PARTLY_CLOUDY_ANIM_INTERVAL_MS, weather_partly_cloudy_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_partly_cloudy_anim_timer_callback/
-// start_weather_partly_cloudy_animation above -- its own dedicated
-// AppTimer, same one-concern-one-timer convention -- despite driving two
-// rows' worth of drops off the single shared step (see
-// weather_light_rain_drop_state).
-static void weather_light_rain_anim_timer_callback(void *context) {
-  s_weather_light_rain_anim_timer = NULL;
-  if (s_weather_light_rain_anim_step >= 0) s_weather_light_rain_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_light_rain_anim_step < 0 ||
-      s_weather_light_rain_anim_step >= WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT;
-  if (s_weather_light_rain_anim_step >= WEATHER_LIGHT_RAIN_ANIM_STEP_COUNT) {
-    s_weather_light_rain_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_light_rain_anim_timer = app_timer_register(
-        WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_light_rain_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_light_rain_anim_step = 0;
-  s_weather_light_rain_anim_timer = app_timer_register(
-      WEATHER_LIGHT_RAIN_ANIM_INTERVAL_MS, weather_light_rain_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_light_rain_anim_timer_callback/
-// start_weather_light_rain_animation above -- its own dedicated AppTimer,
-// same one-concern-one-timer convention -- despite driving two rows' worth
-// of streaks off the single shared step (see
-// weather_heavy_rain_streak_state).
-static void weather_heavy_rain_anim_timer_callback(void *context) {
-  s_weather_heavy_rain_anim_timer = NULL;
-  if (s_weather_heavy_rain_anim_step >= 0) s_weather_heavy_rain_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_heavy_rain_anim_step < 0 ||
-      s_weather_heavy_rain_anim_step >= WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT;
-  if (s_weather_heavy_rain_anim_step >= WEATHER_HEAVY_RAIN_ANIM_STEP_COUNT) {
-    s_weather_heavy_rain_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_heavy_rain_anim_timer = app_timer_register(
-        WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_heavy_rain_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_heavy_rain_anim_step = 0;
-  s_weather_heavy_rain_anim_timer = app_timer_register(
-      WEATHER_HEAVY_RAIN_ANIM_INTERVAL_MS, weather_heavy_rain_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_light_rain_anim_timer_callback/
-// start_weather_light_rain_animation above -- its own dedicated AppTimer,
-// same one-concern-one-timer convention -- despite driving two rows' worth
-// of flakes off the single shared step (see weather_light_snow_flake_state).
-static void weather_light_snow_anim_timer_callback(void *context) {
-  s_weather_light_snow_anim_timer = NULL;
-  if (s_weather_light_snow_anim_step >= 0) s_weather_light_snow_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_light_snow_anim_step < 0 ||
-      s_weather_light_snow_anim_step >= WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT;
-  if (s_weather_light_snow_anim_step >= WEATHER_LIGHT_SNOW_ANIM_STEP_COUNT) {
-    s_weather_light_snow_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_light_snow_anim_timer = app_timer_register(
-        WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_light_snow_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_light_snow_anim_step = 0;
-  s_weather_light_snow_anim_timer = app_timer_register(
-      WEATHER_LIGHT_SNOW_ANIM_INTERVAL_MS, weather_light_snow_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_light_snow_anim_timer_callback/
-// start_weather_light_snow_animation above -- its own dedicated AppTimer,
-// same one-concern-one-timer convention, despite driving three waves'
-// worth of flakes off the single shared step (see
-// weather_heavy_snow_flake_state).
-static void weather_heavy_snow_anim_timer_callback(void *context) {
-  s_weather_heavy_snow_anim_timer = NULL;
-  if (s_weather_heavy_snow_anim_step >= 0) s_weather_heavy_snow_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_heavy_snow_anim_step < 0 ||
-      s_weather_heavy_snow_anim_step >= WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT;
-  if (s_weather_heavy_snow_anim_step >= WEATHER_HEAVY_SNOW_ANIM_STEP_COUNT) {
-    s_weather_heavy_snow_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_heavy_snow_anim_timer = app_timer_register(
-        WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_heavy_snow_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_heavy_snow_anim_step = 0;
-  s_weather_heavy_snow_anim_timer = app_timer_register(
-      WEATHER_HEAVY_SNOW_ANIM_INTERVAL_MS, weather_heavy_snow_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_heavy_snow_anim_timer_callback/
-// start_weather_heavy_snow_animation above -- its own dedicated AppTimer,
-// same one-concern-one-timer convention, despite driving both lobes off the
-// single shared step (see weather_cloudy_lobe_state).
-static void weather_cloudy_anim_timer_callback(void *context) {
-  s_weather_cloudy_anim_timer = NULL;
-  if (s_weather_cloudy_anim_step >= 0) s_weather_cloudy_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_cloudy_anim_step < 0 ||
-      s_weather_cloudy_anim_step >= WEATHER_CLOUDY_ANIM_STEP_COUNT;
-  if (s_weather_cloudy_anim_step >= WEATHER_CLOUDY_ANIM_STEP_COUNT) {
-    s_weather_cloudy_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_cloudy_anim_timer = app_timer_register(
-        WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_cloudy_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_cloudy_anim_step = 0;
-  s_weather_cloudy_anim_timer = app_timer_register(
-      WEATHER_CLOUDY_ANIM_INTERVAL_MS, weather_cloudy_anim_timer_callback, NULL);
-}
-
-// Mirrors weather_cloudy_anim_timer_callback/start_weather_cloudy_animation
-// above -- its own dedicated AppTimer, same one-concern-one-timer
-// convention, despite driving both the rays and the marks off the single
-// shared step (see weather_generic_ray_percent/weather_generic_mark_state).
-static void weather_generic_anim_timer_callback(void *context) {
-  s_weather_generic_anim_timer = NULL;
-  if (s_weather_generic_anim_step >= 0) s_weather_generic_anim_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool done = s_weather_generic_anim_step < 0 ||
-      s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT;
-  if (s_weather_generic_anim_step >= WEATHER_GENERIC_ANIM_STEP_COUNT) {
-    s_weather_generic_anim_step = -1;
-  }
-  if (!done) {
-    s_weather_generic_anim_timer = app_timer_register(
-        WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
-  }
-}
-
-static void start_weather_generic_animation() {
-  if (!s_animations_enabled) return;
-  cancel_all_weather_anim_timers();
-  s_weather_generic_anim_step = 0;
-  s_weather_generic_anim_timer = app_timer_register(
-      WEATHER_GENERIC_ANIM_INTERVAL_MS, weather_generic_anim_timer_callback, NULL);
+  s_weather_anim_icon_index = icon_index;
+  s_weather_anim_step = 0;
+  s_weather_anim_timer = app_timer_register(
+      WEATHER_ANIM_INTERVAL_MS[icon_index], weather_anim_timer_callback, NULL);
 }
 
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
@@ -2356,22 +2125,8 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
       // unchanged conditions) -- same reasoning as
       // update_heart_rate_data's own new_bpm != s_heart_rate_bpm check.
       bool icon_changed = index != s_weather_icon_index;
-      if (icon_changed && index == WEATHER_ICON_INDEX_SUNNY) {
-        start_weather_ray_grow_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_PARTLY_CLOUDY) {
-        start_weather_partly_cloudy_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_RAIN) {
-        start_weather_light_rain_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_RAIN) {
-        start_weather_heavy_rain_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_LIGHT_SNOW) {
-        start_weather_light_snow_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_HEAVY_SNOW) {
-        start_weather_heavy_snow_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_CLOUDY) {
-        start_weather_cloudy_animation();
-      } else if (icon_changed && index == WEATHER_ICON_INDEX_GENERIC) {
-        start_weather_generic_animation();
+      if (icon_changed) {
+        start_weather_animation(index);
       }
       s_weather_icon_index = index;
     }

@@ -2498,9 +2498,30 @@ static void update_heart_rate_data() {
   s_heart_rate_initialized = true;
 }
 
+// Only refreshes the metric(s) the firing HealthEventType actually documents
+// as having changed (see pebble.h's own doc comments on each value), rather
+// than unconditionally re-querying both steps and heart rate on every health
+// event regardless of type -- HealthEventSleepUpdate/HealthEventMetricAlert/
+// HealthEventHRVUpdate cover metrics this face doesn't show at all (no sleep
+// or HRV complication, and no health_service_register_metric_alert call), so
+// there's nothing to refresh or redraw for them.
 static void health_handler(HealthEventType event, void *context) {
-  update_steps_data();
-  update_heart_rate_data();
+  switch (event) {
+    case HealthEventSignificantUpdate:
+      // "All data is considered as outdated" -- e.g. right after subscribing,
+      // or on a day rollover -- so refresh everything this face tracks.
+      update_steps_data();
+      update_heart_rate_data();
+      break;
+    case HealthEventMovementUpdate:
+      update_steps_data();
+      break;
+    case HealthEventHeartRateUpdate:
+      update_heart_rate_data();
+      break;
+    default:
+      return;
+  }
   layer_mark_dirty(s_canvas_layer);
 }
 

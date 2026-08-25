@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.2...glitch-v1.1.0) (2026-08-25)
+
+
+### Features
+
+* Add Glitch's app menu icon ([#98](https://github.com/JimmyMultani/pebble-watchfaces/issues/98)) ([1f07ac3](https://github.com/JimmyMultani/pebble-watchfaces/commit/1f07ac3cd2d1ede189d2bd4364fed2b916696717))
+
+
+### Performance Improvements
+
+* Avoid retinting icons twice when a settings save changes both colors ([#94](https://github.com/JimmyMultani/pebble-watchfaces/issues/94)) ([295b0e1](https://github.com/JimmyMultani/pebble-watchfaces/commit/295b0e152a74895ab9d8149cca647aa3c803f2ef))
+* Scope health_handler's refresh to the HealthEventType that fired ([#96](https://github.com/JimmyMultani/pebble-watchfaces/issues/96)) ([10fcf2c](https://github.com/JimmyMultani/pebble-watchfaces/commit/10fcf2ca6a862f4d3cfe9d0a229725f7c17b6cb4))
+
 ## [1.0.2](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.1...glitch-v1.0.2) (2026-08-21)
 
 

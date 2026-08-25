@@ -153,6 +153,12 @@
           "type": "raw",
           "name": "IMAGE_HEART_ICON",
           "file": "images/heart-icon.pdc"
+        },
+        {
+          "type": "png",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu-icon.png",
+          "menuIcon": true
         }
       ]
     }

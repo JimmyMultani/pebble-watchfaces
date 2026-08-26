@@ -2070,7 +2070,18 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
   if (use_fahrenheit_tuple) {
-    s_use_fahrenheit = use_fahrenheit_tuple->value->int32 != 0;
+    bool new_use_fahrenheit = use_fahrenheit_tuple->value->int32 != 0;
+    // Settings saves resend every Clay field, not just the one the user
+    // changed, so guard on an actual change here -- otherwise saving any
+    // unrelated setting (e.g. accent color) would also trigger a redundant
+    // weather refetch. When the unit genuinely changes, the last-fetched
+    // reading is in the *old* unit, so request a fresh one immediately
+    // instead of leaving a stale/mislabeled number on screen until the
+    // next hourly request_weather_update() poll.
+    if (new_use_fahrenheit != s_use_fahrenheit) {
+      s_use_fahrenheit = new_use_fahrenheit;
+      request_weather_update();
+    }
     persist_write_bool(PERSIST_KEY_USE_FAHRENHEIT, s_use_fahrenheit);
   }
 

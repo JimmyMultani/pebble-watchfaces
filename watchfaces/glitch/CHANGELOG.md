@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.0...glitch-v1.1.1) (2026-08-26)
+
+
+### Bug Fixes
+
+* Refetch weather immediately when Fahrenheit toggle changes ([#99](https://github.com/JimmyMultani/pebble-watchfaces/issues/99)) ([138ea9a](https://github.com/JimmyMultani/pebble-watchfaces/commit/138ea9a9fe0d18443cdd0d2e323aaa6883e98f89))
+
 ## [1.1.0](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.0.2...glitch-v1.1.0) (2026-08-25)
 
 

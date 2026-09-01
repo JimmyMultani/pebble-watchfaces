@@ -144,10 +144,22 @@ jobs:
         run: |
           description=$(jq -r '.pebble.appStoreDescription // empty' package.json)
           category=$(jq -r '.pebble.appStoreCategory // empty' package.json)
-          pebble publish --non-interactive --is-published \
-            --release-notes "$RELEASE_NOTES" \
-            ${description:+--description "$description"} \
-            ${category:+--category "$category"}
+
+          publish_args=(--non-interactive --is-published --release-notes "$RELEASE_NOTES")
+          [ -n "$description" ] && publish_args+=(--description "$description")
+          [ -n "$category" ] && publish_args+=(--category "$category")
+
+          # Curated static screenshots (see store-assets/) replace pebble-tool's
+          # default emulator-GIF auto-capture, which grabs whatever the
+          # watchface happens to render at a random moment -- see issue #101.
+          # Falls back to auto-capture for any watchface without curated
+          # screenshots committed yet.
+          shopt -s nullglob
+          screenshots=(store-assets/*_screenshot.png)
+          shopt -u nullglob
+          [ "${#screenshots[@]}" -gt 0 ] && publish_args+=(--screenshots "${screenshots[@]}")
+
+          pebble publish "${publish_args[@]}"
 
       # The login step above bootstraps a session with --expires-in 0, so the
       # first authenticated call pebble-tool makes (inside "Publish to Pebble

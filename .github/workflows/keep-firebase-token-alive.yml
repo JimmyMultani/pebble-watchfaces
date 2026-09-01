@@ -1,0 +1,78 @@
+name: Keep Firebase App Store token alive
+
+# release-please.yml's own credential-persistence step (see its comments)
+# only re-saves whatever token pebble-tool ends up holding *during a
+# release*, but glitch releases days apart. Empirically, a refresh token
+# that's never even used dies within ~46 hours of being issued — Rebble's
+# Firebase project appears to enforce a short absolute refresh-token
+# lifetime, unrelated to whether the token was ever consumed. So a token
+# minted at the end of one release can already be dead by the time the next
+# release rolls around, regardless of ordering fixes in release-please.yml.
+#
+# This workflow runs independently of releases, on a schedule tight enough
+# to always renew the stored refresh token well within that lifetime, so
+# release-please.yml never has to log in with an already-expired token.
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load pinned toolchain versions
+        id: versions
+        run: |
+          echo "python=$(cat .python-version)" >> "$GITHUB_OUTPUT"
+          echo "pebble_tool=$(cat .pebble-tool-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - name: Install pebble-tool
+        run: |
+          uv tool install pebble-tool==${{ steps.versions.outputs.pebble_tool }} --python ${{ steps.versions.outputs.python }}
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Bootstraps a session from the currently stored secrets. --expires-in 0
+      # marks the id token as already expired so the forced-refresh step below
+      # is guaranteed to actually hit the refresh endpoint rather than no-op.
+      - name: Bootstrap pebble-tool session from stored credentials
+        env:
+          PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
+          PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
+          PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
+        run: |
+          pebble login \
+            --id-token "$PEBBLE_FIREBASE_ID_TOKEN" \
+            --refresh-token "$PEBBLE_FIREBASE_REFRESH_TOKEN" \
+            --local-id "$PEBBLE_FIREBASE_LOCAL_ID" \
+            --expires-in 0 \
+            --no-open-browser
+
+      # `pebble login` only stores the bootstrap credentials to disk -- it
+      # doesn't itself call the refresh endpoint. Force the same refresh call
+      # pebble-tool would otherwise only make lazily on its first
+      # authenticated API request (FirebaseAccount.get_access_token(), via
+      # its internal get_credentials()/_needs_refresh()/_refresh_id_token()).
+      - name: Force a token refresh
+        run: |
+          pebble_tool_dir="$(uv tool dir)/pebble-tool"
+          "$pebble_tool_dir/bin/python3" -c "
+          from pebble_tool.firebase_account import get_default_firebase_account
+          get_default_firebase_account().get_access_token()
+          "
+
+      - name: Persist refreshed Firebase credentials
+        env:
+          GH_TOKEN: ${{ secrets.GH_SECRETS_ADMIN_TOKEN }}
+        run: |
+          creds_file="$HOME/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json"
+          jq -r '.id_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
+          jq -r '.refresh_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"
+          jq -r '.firebase_user_id' "$creds_file" | gh secret set PEBBLE_FIREBASE_LOCAL_ID --repo "${{ github.repository }}"

@@ -2149,16 +2149,36 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   // is intentionally not read here -- it's a config-page-only convenience
   // that fills in these three color pickers with a preset (see
   // custom-clay.js); the watch only ever cares about the resulting colors.
+  //
+  // Clay resends every field on every settings save, not just the one the
+  // user changed (see the weatherUseFahrenheit comment above) -- so these
+  // two tuples are present on essentially every save, including ones where
+  // the user only touched something unrelated (slot type, animations
+  // toggle, ...). Track whether either color actually differs from what's
+  // already applied so the retint below (real work: walks every icon's PDC
+  // command list plus a per-pixel loop over all 6 battery bitmaps) only
+  // runs on a genuine theme change, matching the guarded pattern already
+  // used for weatherUseFahrenheit/animationsEnabled in this function.
+  bool color_changed = false;
+
   Tuple *bg_tuple = dict_find(iterator, MESSAGE_KEY_colorBackground);
   if (bg_tuple) {
-    s_color_background = GColorFromHEX(bg_tuple->value->int32);
+    GColor new_color_background = GColorFromHEX(bg_tuple->value->int32);
+    if (!gcolor_equal(new_color_background, s_color_background)) {
+      color_changed = true;
+    }
+    s_color_background = new_color_background;
     persist_write_int(PERSIST_KEY_COLOR_BACKGROUND, bg_tuple->value->int32);
     window_set_background_color(s_main_window, s_color_background);
   }
 
   Tuple *text_tuple = dict_find(iterator, MESSAGE_KEY_colorText);
   if (text_tuple) {
-    s_color_text = GColorFromHEX(text_tuple->value->int32);
+    GColor new_color_text = GColorFromHEX(text_tuple->value->int32);
+    if (!gcolor_equal(new_color_text, s_color_text)) {
+      color_changed = true;
+    }
+    s_color_text = new_color_text;
     persist_write_int(PERSIST_KEY_COLOR_TEXT, text_tuple->value->int32);
   }
 
@@ -2168,7 +2188,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   // retint_icons() re-walks every icon's command list (plus a per-pixel
   // loop over all 6 battery bitmaps), so retinting once here covers both
   // tuples instead of redoing that work twice for one settings save.
-  if (bg_tuple || text_tuple) {
+  if (color_changed) {
     retint_icons(s_color_background, s_color_text);
   }
 

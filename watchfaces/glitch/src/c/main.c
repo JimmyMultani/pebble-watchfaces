@@ -1726,16 +1726,53 @@ static void compute_narrow_badge_column_centers(GRect bounds) {
   s_narrow_badge_column_center_x[1] = area.center_x + column_offset;
 }
 
+// Caches the result of graphics_text_layout_get_content_size against the
+// text it was measured from, so a redraw that re-passes the same string
+// (the common case -- most slots aren't the one animating on any given
+// frame) can skip the remeasure entirely. Same motivation as
+// compute_narrow_badge_column_centers above: draw_narrow_badge/
+// draw_narrow_date_badge/draw_wide_row all run on every canvas redraw, and
+// graphics_text_layout_get_content_size isn't free. Box/font/alignment
+// arguments aren't part of the cache key -- each call site always passes
+// the same ones (bounds.size.w is fixed for the window's lifetime, same
+// reasoning as the column-center cache), so text content is the only thing
+// that actually varies.
+typedef struct {
+  char text[SLOT_TEXT_LEN];
+  GSize size;
+  bool valid;
+} MeasuredTextCache;
+
+static GSize measure_text_cached(MeasuredTextCache *cache, const char *text,
+                                  GFont font, GRect box,
+                                  GTextOverflowMode overflow,
+                                  GTextAlignment alignment) {
+  if (cache->valid && strncmp(cache->text, text, sizeof(cache->text)) == 0) {
+    return cache->size;
+  }
+  cache->size = graphics_text_layout_get_content_size(text, font, box, overflow, alignment);
+  strncpy(cache->text, text, sizeof(cache->text) - 1);
+  cache->text[sizeof(cache->text) - 1] = '\0';
+  cache->valid = true;
+  return cache->size;
+}
+
 // Narrow badge: icon above a text value, centered at the screen's true
 // vertical center — where the inscribed circle is at its widest. Shared by
-// every slot type except SLOT_DATE (see draw_narrow_date_badge).
+// every slot type except SLOT_DATE (see draw_narrow_date_badge). Indexed
+// [0]=left, [1]=right, same convention as s_narrow_badge_column_center_x --
+// left and right can hold different slot types with different text, so
+// each needs its own cache entry.
+static MeasuredTextCache s_narrow_badge_text_cache[2];
+
 static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
                                bool on_right, Icon icon, int16_t icon_size,
                                const char *text) {
   int16_t column_center_x = narrow_badge_column_center_x(on_right);
 
-  GSize text_size = graphics_text_layout_get_content_size(
-      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+  GSize text_size = measure_text_cached(
+      &s_narrow_badge_text_cache[on_right ? 1 : 0], text, s_badge_font,
+      GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
 
   int16_t content_height = icon_size + NARROW_BADGE_ICON_GAP + text_size.h;
@@ -1765,6 +1802,11 @@ static void draw_narrow_badge(GContext *ctx, GRect bounds, SafeArea area,
 // it's two centered text lines -- month abbreviation above day number (per
 // draw_wide_date_row's single-line "JUL 30", split across two rows here
 // since a narrow badge doesn't have the horizontal room for one line).
+// Indexed [0]=left, [1]=right, same reasoning as s_narrow_badge_text_cache
+// -- SLOT_DATE can be assigned to either narrow position independently.
+static MeasuredTextCache s_narrow_date_month_cache[2];
+static MeasuredTextCache s_narrow_date_day_cache[2];
+
 static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
                                     bool on_right) {
   time_t now = time(NULL);
@@ -1776,12 +1818,15 @@ static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
   snprintf(day_buf, sizeof(day_buf), "%02d", t->tm_mday);
 
   int16_t column_center_x = narrow_badge_column_center_x(on_right);
+  int cache_index = on_right ? 1 : 0;
 
-  GSize month_size = graphics_text_layout_get_content_size(
-      month_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+  GSize month_size = measure_text_cached(
+      &s_narrow_date_month_cache[cache_index], month_buf, s_badge_font,
+      GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
-  GSize day_size = graphics_text_layout_get_content_size(
-      day_buf, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+  GSize day_size = measure_text_cached(
+      &s_narrow_date_day_cache[cache_index], day_buf, s_badge_font,
+      GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentCenter);
 
   int16_t content_height = month_size.h + 2 + day_size.h;
@@ -1909,10 +1954,15 @@ static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
 // exact 2-physical-pixel square, and is also one of this font's clean sizes
 // with no FreeType mono-hinting advance-width bug (see CLAUDE.md) — no
 // trackingAdjust needed.
+// Indexed by RowPosition -- top and bottom can hold different slot types
+// with different text, same reasoning as s_narrow_badge_text_cache.
+static MeasuredTextCache s_wide_row_text_cache[2];
+
 static void draw_wide_row(GContext *ctx, GRect bounds, SafeArea area, RowPosition position,
                            Icon icon, int16_t icon_size, const char *text) {
-  GSize text_size = graphics_text_layout_get_content_size(
-      text, s_badge_font, GRect(0, 0, bounds.size.w, 30),
+  GSize text_size = measure_text_cached(
+      &s_wide_row_text_cache[position], text, s_badge_font,
+      GRect(0, 0, bounds.size.w, 30),
       GTextOverflowModeFill, GTextAlignmentLeft);
 
   int16_t total_width = icon_size + WIDE_ROW_ICON_GAP + text_size.w;

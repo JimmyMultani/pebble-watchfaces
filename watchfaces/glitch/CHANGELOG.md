@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.2](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.1...glitch-v1.1.2) (2026-09-04)
+
+
+### Performance Improvements
+
+* Cache per-slot text measurement instead of recomputing every redraw ([#107](https://github.com/JimmyMultani/pebble-watchfaces/issues/107)) ([cd05f15](https://github.com/JimmyMultani/pebble-watchfaces/commit/cd05f154ffde6958d397547aded39e5055ea0361))
+* Skip retint_icons when a settings save resends colors unchanged ([#106](https://github.com/JimmyMultani/pebble-watchfaces/issues/106)) ([325139e](https://github.com/JimmyMultani/pebble-watchfaces/commit/325139e01bf00e88f9556b9b29a6e8fc1c07f8db))
+
 ## [1.1.1](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.0...glitch-v1.1.1) (2026-08-26)
 
 

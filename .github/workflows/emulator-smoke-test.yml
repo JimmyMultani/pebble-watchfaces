@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
 
@@ -68,7 +68,7 @@ jobs:
 
       - name: Cache Pebble SDK
         id: pebble-sdk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/share/pebble-sdk
           key: pebble-sdk-${{ runner.os }}-${{ steps.versions.outputs.pebble_sdk }}

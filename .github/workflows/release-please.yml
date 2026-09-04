@@ -16,7 +16,7 @@ jobs:
       paths_released: ${{ steps.release.outputs.paths_released }}
       release_info: ${{ steps.map.outputs.release_info }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         id: release
         with:
           config-file: release-please-config.json

@@ -19,7 +19,7 @@ jobs:
     outputs:
       watchfaces: ${{ steps.list.outputs.watchfaces }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - id: list
         run: |
@@ -35,7 +35,7 @@ jobs:
         watchface: ${{ fromJson(needs.discover.outputs.watchfaces) }}
         platform: [gabbro, emery]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:

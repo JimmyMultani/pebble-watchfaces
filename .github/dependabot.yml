@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # Root Yarn workspace (covers the root package.json plus watchfaces/*)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # GitHub Actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

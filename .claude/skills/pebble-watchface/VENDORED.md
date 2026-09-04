@@ -1,10 +1,7 @@
 # Vendored from coredevices/pebble-watchface-agent-skill
 
-This skill (and `tutorials/c-watchface-tutorial/` at the repo root, which
-`SKILL.md`'s relative paths assume) is vendored from
-[coredevices/pebble-watchface-agent-skill](https://github.com/coredevices/pebble-watchface-agent-skill),
-which in turn sources its tutorial content from
-[coredevices/c-watchface-tutorial](https://github.com/coredevices/c-watchface-tutorial).
+This skill is vendored from
+[coredevices/pebble-watchface-agent-skill](https://github.com/coredevices/pebble-watchface-agent-skill).
 
 Neither upstream repo carries a formal LICENSE file — only an informal
 note in the skill repo's README ("This skill and associated templates are

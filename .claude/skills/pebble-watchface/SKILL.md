@@ -15,7 +15,7 @@ This skill MUST produce a final `.pbw` file, test it, AND visually verify it loo
 
 Every watchface request follows this complete flow:
 
-1. **Research** → [SUBAGENT] Gather requirements, study samples and tutorials
+1. **Research** → [SUBAGENT] Gather requirements, study samples and the reference implementation
 2. **Design** → [SUBAGENT] Plan architecture and visuals
 3. **Implement** → Write ALL project files
 4. **Build** → Run `pebble build` to generate PBW
@@ -69,8 +69,8 @@ Ask the user (use AskUserQuestion if unclear):
 ### Study Existing Code
 The subagent should read and analyze:
 - `samples/aqua-pbw/src/c/main.c` — animated watchface patterns
-- `tutorials/c-watchface-tutorial/part1/` — basic time + date
-- `tutorials/c-watchface-tutorial/part4/` — weather via AppMessage + pkjs
+- `watchfaces/glitch/src/c/main.c` — time + date, weather-reactive rendering
+- `watchfaces/glitch/src/pkjs/weather.js` — weather via AppMessage + pkjs
 
 Key patterns to extract:
 - Data structures for animated elements
@@ -537,7 +537,7 @@ Pebble.addEventListener('appmessage', function(e) {
 });
 ```
 
-See `tutorials/c-watchface-tutorial/part4/` for a complete working example.
+See `watchfaces/glitch/src/pkjs/weather.js` for a complete working example.
 
 ### Visual Weather Reactions (C Side)
 
@@ -578,17 +578,16 @@ This gives a different scene each minute without burning battery on sub-second r
 
 ---
 
-## Tutorial Reference
+## Reference Implementation
 
-Complete working tutorial examples are in `tutorials/c-watchface-tutorial/`:
+`watchfaces/glitch/` is a complete, shipping classic-SDK watchface covering
+the full pattern set:
 
-| Part | What It Teaches |
+| File | What It Shows |
 |------|-----------------|
-| part1 | Basic time + date display with system fonts |
-| part4 | Weather via AppMessage + PebbleKit JS + Open-Meteo API |
-| part6 | User settings via Clay configuration framework |
-
-These are sourced from [coredevices/c-watchface-tutorial](https://github.com/coredevices/c-watchface-tutorial).
+| `src/c/main.c` | Time + date display, custom fonts, layered rendering |
+| `src/pkjs/weather.js` | Weather via AppMessage + PebbleKit JS + Open-Meteo API |
+| `src/pkjs/custom-clay.js`, `src/pkjs/config.js` | User settings via Clay configuration framework |
 
 ---
 
@@ -596,7 +595,7 @@ These are sourced from [coredevices/c-watchface-tutorial](https://github.com/cor
 
 | Phase | Subagent Type | Purpose |
 |-------|---------------|---------|
-| Research | `Explore` | Read samples, tutorials, extract patterns |
+| Research | `Explore` | Read samples, reference implementation, extract patterns |
 | Design | `Plan` | Create implementation plan for emery (200x228) |
 | Implement | Direct | Write all project files |
 | Build | Direct | Run `pebble build` |

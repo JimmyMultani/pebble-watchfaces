@@ -11,10 +11,10 @@ Pebble C SDK** (`main.c` + `Window`/`Layer`, no `"projectType": "moddable"`),
 not Alloy/Moddable. Use the vendored
 `.claude/skills/pebble-watchface/SKILL.md` skill for the full
 research → design → implement → build → test → deliver workflow, and
-`tutorials/c-watchface-tutorial/` (parts 1–6: basic time+date, weather via
-AppMessage + pkjs, Clay settings) as the reference implementation. See
+`watchfaces/glitch/` (basic time+date, weather via AppMessage + pkjs, Clay
+settings) as the reference implementation. See
 `.claude/skills/pebble-watchface/VENDORED.md` for provenance/license notes
-on both.
+on the skill.
 
 This sidesteps two Alloy-specific problems: the XS JS heap ceiling (classic
 C apps are real native binaries with normal memory management, not a JS

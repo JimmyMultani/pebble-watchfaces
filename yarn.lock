@@ -5,10 +5,10 @@ __metadata:
   version: 10
   cacheKey: 10c0
 
-"@rebble/clay@npm:^1.0.10":
-  version: 1.0.10
-  resolution: "@rebble/clay@npm:1.0.10"
-  checksum: 10c0/5bf614776881c1f550bfc9062968b1894b16468d46d90a120becaac8e9c7b368783d639caf22f6c2f030be88d97c2cd45260fc4c2e8130133a0905a2e8c6c656
+"@rebble/clay@npm:^1.1.0":
+  version: 1.1.0
+  resolution: "@rebble/clay@npm:1.1.0"
+  checksum: 10c0/3110bd2b96d115dcf0db062824be549670f040f9ea3abb9321341eb6a5a2a2b3deede9a3907751e22fd8a29ebb2acfce193e0652d88d555b651a4fbee81f2bef
   languageName: node
   linkType: hard
 
@@ -16,7 +16,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "glitch@workspace:watchfaces/glitch"
   dependencies:
-    "@rebble/clay": "npm:^1.0.10"
+    "@rebble/clay": "npm:^1.1.0"
   languageName: unknown
   linkType: soft
 

@@ -118,12 +118,24 @@ jobs:
       # (see FirebaseAccount._refresh_id_token) on every subsequent command, so
       # this bootstraps a session good for the rest of the job even though the
       # bootstrap id_token itself may already be stale.
+      #
+      # `pebble login` treats an empty --id-token as "not provided" and falls
+      # back to an interactive browser OAuth flow instead of erroring -- which
+      # just hangs forever with --no-open-browser in headless CI until the job
+      # hits its timeout. Fail fast instead if the secrets came back empty
+      # (e.g. a previous run's persist step wrote empty values -- see the
+      # guard in "Persist rotated Firebase credentials for next run" below).
       - name: Authenticate pebble-tool for App Store publish
+        timeout-minutes: 5
         env:
           PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
           PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
           PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
         run: |
+          if [ -z "$PEBBLE_FIREBASE_ID_TOKEN" ] || [ -z "$PEBBLE_FIREBASE_REFRESH_TOKEN" ]; then
+            echo "::error::PEBBLE_FIREBASE_ID_TOKEN or PEBBLE_FIREBASE_REFRESH_TOKEN is empty. Re-sync the secrets from a local pebble-tool session before retrying."
+            exit 1
+          fi
           pebble login \
             --id-token "$PEBBLE_FIREBASE_ID_TOKEN" \
             --refresh-token "$PEBBLE_FIREBASE_REFRESH_TOKEN" \
@@ -139,6 +151,7 @@ jobs:
 
       - name: Publish to Pebble App Store
         working-directory: ${{ matrix.path }}
+        timeout-minutes: 20
         env:
           RELEASE_NOTES: ${{ steps.info.outputs.body }}
         run: |
@@ -174,6 +187,13 @@ jobs:
       # if: always() so a rotation that happened before an unrelated publish
       # failure still gets saved; continue-on-error so a problem here (e.g. an
       # expired admin PAT) can't fail this run after publish already succeeded.
+      # Guards against a missing/incomplete creds file (e.g. the login step
+      # above never ran, or was cancelled) before touching secrets. Without
+      # this, `jq` failing to find the file prints nothing, and that empty
+      # output was still piped straight into `gh secret set` -- silently
+      # overwriting good secrets with empty strings. That empty value then
+      # made every subsequent `pebble login` fall into the interactive
+      # browser OAuth flow (see the guard above) and hang for hours.
       - name: Persist rotated Firebase credentials for next run
         if: always()
         continue-on-error: true
@@ -181,6 +201,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_SECRETS_ADMIN_TOKEN }}
         run: |
           creds_file="$HOME/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json"
-          jq -r '.id_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
-          jq -r '.refresh_token' "$creds_file" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"
-          jq -r '.firebase_user_id' "$creds_file" | gh secret set PEBBLE_FIREBASE_LOCAL_ID --repo "${{ github.repository }}"
+          if [ ! -f "$creds_file" ]; then
+            echo "::warning::No credentials file at $creds_file -- skipping secret persistence."
+            exit 0
+          fi
+          id_token=$(jq -r '.id_token // empty' "$creds_file")
+          refresh_token=$(jq -r '.refresh_token // empty' "$creds_file")
+          local_id=$(jq -r '.firebase_user_id // empty' "$creds_file")
+          if [ -z "$id_token" ] || [ -z "$refresh_token" ]; then
+            echo "::warning::Credentials file is missing id_token/refresh_token -- skipping secret persistence."
+            exit 0
+          fi
+          printf '%s' "$id_token" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
+          printf '%s' "$refresh_token" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"
+          printf '%s' "$local_id" | gh secret set PEBBLE_FIREBASE_LOCAL_ID --repo "${{ github.repository }}"

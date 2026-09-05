@@ -84,7 +84,7 @@ jobs:
           echo "pebble_tool=$(cat .pebble-tool-version)" >> "$GITHUB_OUTPUT"
           echo "pebble_sdk=$(cat .pebble-sdk-version)" >> "$GITHUB_OUTPUT"
 
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@v7
         id: setup-uv
 
       - name: Pin uv's Python install directory

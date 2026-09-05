@@ -32,7 +32,7 @@ jobs:
           echo "python=$(cat .python-version)" >> "$GITHUB_OUTPUT"
           echo "pebble_tool=$(cat .pebble-tool-version)" >> "$GITHUB_OUTPUT"
 
-      - uses: astral-sh/setup-uv@v3
+      - uses: astral-sh/setup-uv@v7
 
       - name: Install pebble-tool
         run: |

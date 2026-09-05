@@ -56,6 +56,15 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         id: setup-uv
 
+      - name: Pin uv's Python install directory
+        run: |
+          # setup-uv can point UV_PYTHON_INSTALL_DIR at the per-job runner temp
+          # directory, which does not survive across jobs. The cached Pebble SDK's
+          # .venv symlinks its Python interpreter to wherever this was set at
+          # install time, so pin it to a stable path that "Install pebble-tool"
+          # (which runs on every job) will always repopulate before it's needed.
+          echo "UV_PYTHON_INSTALL_DIR=$HOME/.local/share/uv/python" >> "$GITHUB_ENV"
+
       - name: Install pebble-tool
         run: |
           uv tool install pebble-tool==${{ steps.versions.outputs.pebble_tool }} --python ${{ steps.versions.outputs.python }}

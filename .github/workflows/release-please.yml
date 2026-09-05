@@ -85,6 +85,7 @@ jobs:
           echo "pebble_sdk=$(cat .pebble-sdk-version)" >> "$GITHUB_OUTPUT"
 
       - uses: astral-sh/setup-uv@v3
+        id: setup-uv
 
       - name: Install pebble-tool
         run: |
@@ -96,7 +97,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/share/pebble-sdk
-          key: pebble-sdk-${{ runner.os }}-${{ steps.versions.outputs.pebble_sdk }}
+          # The cached SDK bundles a .venv whose Python interpreter path is tied to
+          # wherever uv installed it at cache-write time. Keying on uv's resolved
+          # version (not just the pinned SDK version) forces a rebuild whenever a
+          # uv/setup-uv upgrade moves that interpreter, instead of restoring a venv
+          # that points at a Python which no longer exists.
+          key: pebble-sdk-${{ runner.os }}-${{ steps.versions.outputs.pebble_sdk }}-uv${{ steps.setup-uv.outputs.uv-version }}
 
       - name: Install Pebble SDK
         if: steps.pebble-sdk-cache.outputs.cache-hit != 'true'

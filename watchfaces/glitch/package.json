@@ -1,11 +1,12 @@
 {
   "name": "glitch",
-  "author": "MakeAwesomeHappen",
+  "author": "Jimmy Multani",
   "version": "1.1.2",
   "keywords": [
     "pebble-app"
   ],
   "private": true,
+  "license": "MIT",
   "dependencies": {
     "@rebble/clay": "^1.1.0"
   },

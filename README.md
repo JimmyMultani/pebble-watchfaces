@@ -114,3 +114,13 @@ See `CLAUDE.md` for accumulated SDK/toolchain gotchas, and `docs/` for
 deeper walkthroughs of recurring patterns (e.g. adding a Clay settings
 config).
 
+## License
+
+[MIT](LICENSE), except for third-party material, which keeps its own terms:
+
+- `.claude/skills/pebble-watchface/` is vendored from an upstream repo with no
+  formal license — see its `VENDORED.md`.
+- Glitch's weather, steps, and heart-rate icons are derived from
+  [pebble-dev/iconography](https://github.com/pebble-dev/iconography)
+  (Apache License 2.0) — see
+  `watchfaces/glitch/resources/images/THIRD_PARTY_NOTICES.md`.

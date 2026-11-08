@@ -26,6 +26,10 @@ ROWS = 7
 # its neighbor onto two different rounded pixel boundaries.
 UNITS_PER_EM = CELL * ROWS  # 490
 
+# The 0-9 patterns were drawn by hand to match the digits in M8's published
+# screenshots (https://github.com/rdnt/m8, by Tasos Papalyras) -- see
+# ../resources/fonts/THIRD_PARTY_NOTICES.md. The A-Z patterns are original
+# to this watchface.
 DIGIT_LETTER_PATTERNS = {
     'zero':  ["11111", "10001", "10011", "10101", "11001", "10001", "11111"],
     'one':   ["00100", "11100", "00100", "00100", "00100", "00100", "11111"],

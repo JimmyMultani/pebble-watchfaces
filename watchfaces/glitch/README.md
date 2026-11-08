@@ -60,10 +60,14 @@ account or API key required.
 
 ## Credits
 
-**Design inspiration:** the overall look — blocky pixel-grid digits,
-corner-bracket complication badges — is inspired by
-[m8face](https://play.google.com/store/apps/details?id=dev.rdnt.m8face)
-by rdnt.
+**Design:** the overall look — blocky pixel-grid digits, corner-bracket
+complication badges — and the digit shapes are modeled on the published
+screenshots of
+[M8](https://github.com/rdnt/m8) by Tasos Papalyras
+([rdnt](https://github.com/rdnt)), a Wear OS watch face released under the
+[MIT License](https://github.com/rdnt/m8/blob/main/LICENSE) (also on
+[Google Play](https://play.google.com/store/apps/details?id=dev.rdnt.m8face)).
+No M8 source code, font files, or other assets were used.
 
 **Icons:** the weather, steps, and heart-rate icons are converted from
 [pebble-dev/iconography](https://github.com/pebble-dev/iconography) SVGs
@@ -73,7 +77,11 @@ See
 for the full per-icon breakdown.
 
 **Font:** the pixel font used for the time, date, and complication values
-is an original font built from scratch for this watchface.
+is built from scratch for this watchface. Its 0-9 digit shapes were drawn
+to match M8's look from its screenshots; the letters and hyphen are
+original designs. See
+[resources/fonts/THIRD_PARTY_NOTICES.md](resources/fonts/THIRD_PARTY_NOTICES.md)
+for M8's license notice.
 
 ## For developers
 

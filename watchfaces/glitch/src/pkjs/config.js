@@ -14,7 +14,7 @@ var SLOT_OPTIONS = [
 module.exports = [
   {
     type: 'heading',
-    defaultValue: 'Pixel Round Settings',
+    defaultValue: 'Glitch Settings',
   },
   {
     type: 'section',
@@ -132,6 +132,23 @@ module.exports = [
         messageKey: 'weatherUseFahrenheit',
         label: 'Use Fahrenheit',
         defaultValue: false,
+      },
+    ],
+  },
+  {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
+        defaultValue: 'Credits',
+      },
+      {
+        type: 'text',
+        defaultValue:
+          'Design and digit shapes modeled on ' +
+          '<a href="https://github.com/rdnt/m8">M8</a> ' +
+          'by Tasos Papalyras (rdnt), ' +
+          '<a href="https://github.com/rdnt/m8/blob/main/LICENSE">MIT License</a>.',
       },
     ],
   },

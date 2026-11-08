@@ -69,8 +69,8 @@ screenshot is published to a dedicated `ci-screenshots` branch (via
 under `pr-<number>/`, then linked in the comment as a
 `github.com/.../blob/ci-screenshots/...?raw=true` URL — that route (unlike
 `raw.githubusercontent.com`) renders through the viewer's own GitHub session,
-which is required since this repo is private. Only `GITHUB_TOKEN` is
-involved; no extra credentials to provision.
+so the images load whether the repo is public or private. Only
+`GITHUB_TOKEN` is involved; no extra credentials to provision.
 
 `.github/workflows/keep-firebase-token-alive.yml` renews the App Store
 Firebase token every 12 hours, and re-enables itself on each run so GitHub's

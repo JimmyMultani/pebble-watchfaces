@@ -21,6 +21,27 @@ permissions:
   contents: read
 
 jobs:
+  # GitHub auto-disables scheduled workflows in public repos after 60 days
+  # with no repository activity. If that happened here, the refresh token
+  # would die ~46 hours later (see above) and the next release would fail at
+  # `pebble publish`. Re-enabling this workflow via the REST API on every run
+  # is the same approach gautamkrishnar/keepalive-workflow's API mode uses to
+  # reset that inactivity window without dummy commits. It's a separate job
+  # so a failed token refresh can't skip it, and it calls the API directly
+  # because `gh workflow enable` only matches already-disabled workflows.
+  # keepalive-health-check.yml is the backstop if this ever stops working.
+  stay-scheduled:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow to reset the inactivity window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method PUT \
+            "repos/${{ github.repository }}/actions/workflows/keep-firebase-token-alive.yml/enable"
+
   refresh:
     runs-on: ubuntu-latest
     steps:

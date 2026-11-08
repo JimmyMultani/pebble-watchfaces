@@ -72,6 +72,14 @@ under `pr-<number>/`, then linked in the comment as a
 which is required since this repo is private. Only `GITHUB_TOKEN` is
 involved; no extra credentials to provision.
 
+`.github/workflows/keep-firebase-token-alive.yml` renews the App Store
+Firebase token every 12 hours, and re-enables itself on each run so GitHub's
+60-day inactivity rule for scheduled workflows in public repos can't
+silently pause it. `.github/workflows/keepalive-health-check.yml` backs that
+up on every PR and push to `main`: it fails if the keep-alive is disabled or
+hasn't succeeded in the last 25 hours, well before the token's ~46-hour
+lifetime runs out.
+
 ## Releasing
 
 Releases are per-watchface and driven by [`release-please`](https://github.com/googleapis/release-please)

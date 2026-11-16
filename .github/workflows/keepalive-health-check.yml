@@ -1,0 +1,52 @@
+name: Keep-alive health check
+
+# Backstop for keep-firebase-token-alive.yml. That workflow renews the
+# Pebble App Store Firebase refresh token every 12 hours, and the token dies
+# ~46 hours after it's issued. If the keep-alive silently stops -- GitHub
+# auto-disabling its schedule after 60 days of inactivity in a public repo, a
+# broken token, a pebble-tool change -- nothing else notices until a release
+# fails at `pebble publish`. This fails loudly on every PR and push to main
+# instead, while there's still time to fix it before the token expires.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check keep-firebase-token-alive.yml is enabled and recently succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: keep-firebase-token-alive.yml
+          # Two missed 12-hour runs plus slack for GitHub's schedule delays,
+          # while still well inside the token's ~46-hour lifetime.
+          MAX_AGE_HOURS: 25
+        run: |
+          set -euo pipefail
+          api="repos/${{ github.repository }}/actions/workflows/$WORKFLOW"
+
+          state=$(gh api "$api" --jq .state)
+          if [ "$state" != "active" ]; then
+            echo "::error::$WORKFLOW is '$state', not 'active'. Re-enable it in the Actions tab, then run it manually (workflow_dispatch) to renew the token."
+            exit 1
+          fi
+
+          last_success=$(gh api "$api/runs?status=success&per_page=1" --jq '.workflow_runs[0].updated_at // empty')
+          if [ -z "$last_success" ]; then
+            echo "::error::$WORKFLOW has no successful runs. Run it manually (workflow_dispatch) and check its logs."
+            exit 1
+          fi
+
+          age_hours=$(( ($(date -u +%s) - $(date -u -d "$last_success" +%s)) / 3600 ))
+          echo "$WORKFLOW last succeeded at $last_success (${age_hours}h ago)."
+          if [ "$age_hours" -gt "$MAX_AGE_HOURS" ]; then
+            echo "::error::$WORKFLOW last succeeded ${age_hours}h ago (limit ${MAX_AGE_HOURS}h). Check its recent runs. If the refresh token has already expired (~46h after issue), re-sync the PEBBLE_FIREBASE_* secrets from a local pebble-tool session."
+            exit 1
+          fi

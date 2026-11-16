@@ -69,8 +69,16 @@ screenshot is published to a dedicated `ci-screenshots` branch (via
 under `pr-<number>/`, then linked in the comment as a
 `github.com/.../blob/ci-screenshots/...?raw=true` URL — that route (unlike
 `raw.githubusercontent.com`) renders through the viewer's own GitHub session,
-which is required since this repo is private. Only `GITHUB_TOKEN` is
-involved; no extra credentials to provision.
+so the images load whether the repo is public or private. Only
+`GITHUB_TOKEN` is involved; no extra credentials to provision.
+
+`.github/workflows/keep-firebase-token-alive.yml` renews the App Store
+Firebase token every 12 hours, and re-enables itself on each run so GitHub's
+60-day inactivity rule for scheduled workflows in public repos can't
+silently pause it. `.github/workflows/keepalive-health-check.yml` backs that
+up on every PR and push to `main`: it fails if the keep-alive is disabled or
+hasn't succeeded in the last 25 hours, well before the token's ~46-hour
+lifetime runs out.
 
 ## Releasing
 

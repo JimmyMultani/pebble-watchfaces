@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.3](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.2...glitch-v1.1.3) (2026-11-16)
+
+
+### Performance Improvements
+
+* Deduplicate Glitch weather fetches on launch ([#132](https://github.com/JimmyMultani/pebble-watchfaces/issues/132)) ([f1513e7](https://github.com/JimmyMultani/pebble-watchfaces/commit/f1513e73281584328e3a73b4ee38c8e0d7b33e8d)), closes [#130](https://github.com/JimmyMultani/pebble-watchfaces/issues/130)
+* Only redraw Glitch when a visible health or battery value changes ([#131](https://github.com/JimmyMultani/pebble-watchfaces/issues/131)) ([3f5e48a](https://github.com/JimmyMultani/pebble-watchfaces/commit/3f5e48a7d5ec90f0c58df82ce371f6cf1441d650)), closes [#129](https://github.com/JimmyMultani/pebble-watchfaces/issues/129)
+
 ## [1.1.2](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.1...glitch-v1.1.2) (2026-09-04)
 
 

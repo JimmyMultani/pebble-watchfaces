@@ -341,7 +341,20 @@ enum {
   PERSIST_KEY_COLOR_BACKGROUND,
   PERSIST_KEY_COLOR_TEXT,
   PERSIST_KEY_COLOR_ACCENT,
+  // Last weather reading received (not a setting) -- see
+  // WEATHER_CACHE_MAX_AGE_S and weather_cache_is_fresh.
+  PERSIST_KEY_WEATHER_TEMP,
+  PERSIST_KEY_WEATHER_ICON,
+  PERSIST_KEY_WEATHER_FETCHED_AT,
+  PERSIST_KEY_WEATHER_FAHRENHEIT,
 };
+
+// How long a persisted weather reading counts as fresh enough to skip the
+// launch-time request_weather_update(). Without this, every face relaunch
+// (back from the menu or another app) re-ran geolocation + HTTP on the
+// phone and woke the radio for the reply. Must match FRESH_WINDOW_MS in
+// src/pkjs/weather.js. The hourly poll in tick_handler is unaffected.
+#define WEATHER_CACHE_MAX_AGE_S (30 * 60)
 
 static SlotType s_top_slot = SLOT_DATE;
 static SlotType s_bottom_slot = SLOT_BATTERY;
@@ -363,6 +376,10 @@ static GColor s_color_text;
 static GColor s_color_accent;
 static int32_t s_weather_temp = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
+// When s_weather_temp was received, and which unit it's in -- 0 / false
+// until a reading arrives or is restored by load_persisted_settings.
+static time_t s_weather_fetched_at = 0;
+static bool s_weather_is_fahrenheit = false;
 static int32_t s_steps_count = NO_STEPS_READING;
 static int32_t s_heart_rate_bpm = NO_HEART_RATE_READING;
 static uint8_t s_battery_percent = 100;
@@ -2185,6 +2202,13 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   Tuple *temp_tuple = dict_find(iterator, MESSAGE_KEY_weatherTemp);
   if (temp_tuple) {
     s_weather_temp = temp_tuple->value->int32;
+    // pkjs fetches in whatever unit the watch last asked for, which is
+    // s_use_fahrenheit (a unit change triggers its own request above).
+    s_weather_fetched_at = time(NULL);
+    s_weather_is_fahrenheit = s_use_fahrenheit;
+    persist_write_int(PERSIST_KEY_WEATHER_TEMP, s_weather_temp);
+    persist_write_int(PERSIST_KEY_WEATHER_FETCHED_AT, (int32_t)s_weather_fetched_at);
+    persist_write_bool(PERSIST_KEY_WEATHER_FAHRENHEIT, s_weather_is_fahrenheit);
   }
 
   Tuple *icon_tuple = dict_find(iterator, MESSAGE_KEY_weatherIconIndex);
@@ -2193,12 +2217,13 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
       // Only trigger an icon's own animation on a genuine change, not on
       // every redundant AppMessage sync that happens to resend the same
-      // index (e.g. request_weather_update's 30-minute poll re-confirming
+      // index (e.g. request_weather_update's hourly poll re-confirming
       // unchanged conditions) -- same reasoning as
       // update_heart_rate_data's own new_bpm != s_heart_rate_bpm check.
       bool icon_changed = index != s_weather_icon_index;
       if (icon_changed) {
         start_weather_animation(index);
+        persist_write_int(PERSIST_KEY_WEATHER_ICON, index);
       }
       s_weather_icon_index = index;
     }
@@ -2585,6 +2610,32 @@ static void load_persisted_settings() {
   if (persist_exists(PERSIST_KEY_COLOR_ACCENT)) {
     s_color_accent = GColorFromHEX(persist_read_int(PERSIST_KEY_COLOR_ACCENT));
   }
+  // Last weather reading -- shown immediately on relaunch (instead of ".."
+  // until a reply lands) and used by weather_cache_is_fresh to decide
+  // whether init() needs to ask for a new one. Assigned directly, not via
+  // start_weather_animation, so a relaunch doesn't replay the icon's
+  // transition for a reading that hasn't changed.
+  if (persist_exists(PERSIST_KEY_WEATHER_TEMP) &&
+      persist_exists(PERSIST_KEY_WEATHER_FETCHED_AT)) {
+    s_weather_temp = persist_read_int(PERSIST_KEY_WEATHER_TEMP);
+    s_weather_fetched_at = (time_t)persist_read_int(PERSIST_KEY_WEATHER_FETCHED_AT);
+    s_weather_is_fahrenheit = persist_read_bool(PERSIST_KEY_WEATHER_FAHRENHEIT);
+  }
+  if (persist_exists(PERSIST_KEY_WEATHER_ICON)) {
+    int index = persist_read_int(PERSIST_KEY_WEATHER_ICON);
+    if (index >= 0 && index < WEATHER_ICON_COUNT) {
+      s_weather_icon_index = index;
+    }
+  }
+}
+
+// A reading in the current unit, received within WEATHER_CACHE_MAX_AGE_S.
+// A negative age (watch clock moved backwards) counts as stale.
+static bool weather_cache_is_fresh(void) {
+  if (s_weather_temp == NO_TEMP_READING) return false;
+  if (s_weather_is_fahrenheit != s_use_fahrenheit) return false;
+  time_t age = time(NULL) - s_weather_fetched_at;
+  return age >= 0 && age < WEATHER_CACHE_MAX_AGE_S;
 }
 
 static void init() {
@@ -2615,7 +2666,9 @@ static void init() {
   app_message_register_outbox_failed(outbox_failed_callback);
   app_message_open(128, 128);
 
-  request_weather_update();
+  if (!weather_cache_is_fresh()) {
+    request_weather_update();
+  }
 
   health_service_events_subscribe(health_handler, NULL);
   update_steps_data();

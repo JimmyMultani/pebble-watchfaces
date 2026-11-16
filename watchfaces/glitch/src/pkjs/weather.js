@@ -58,13 +58,56 @@ function iconForCode(code) {
   }
 }
 
-function xhrRequest(url, type, callback) {
+function xhrRequest(url, type, callback, onError) {
   var xhr = new XMLHttpRequest();
   xhr.onload = function () {
     callback(this.responseText);
   };
+  xhr.onerror = onError;
   xhr.open(type, url);
   xhr.send();
+}
+
+// Both the 'ready' handler and the watch's own launch-time
+// requestWeatherUpdate can trigger a fetch within seconds of each other
+// (see index.js). A second request for the same unit inside this window is
+// dropped rather than costing another geolocation + HTTP + AppMessage.
+var DEDUPE_WINDOW_MS = 60 * 1000;
+// Must match WEATHER_CACHE_MAX_AGE_S in src/c/main.c -- the watch persists
+// the last reading it received and treats it as fresh for the same window.
+var FRESH_WINDOW_MS = 30 * 60 * 1000;
+var LAST_DELIVERY_KEY = 'weather-last-delivery';
+
+var lastStart = null;
+
+function recordDelivery(useFahrenheit) {
+  try {
+    localStorage.setItem(
+      LAST_DELIVERY_KEY,
+      JSON.stringify({ time: Date.now(), useFahrenheit: useFahrenheit })
+    );
+  } catch (e) {
+    // Non-fatal: worst case the next 'ready' fetches again.
+  }
+}
+
+// True when a reading in this unit was successfully delivered to the watch
+// within FRESH_WINDOW_MS -- i.e. the watch already has it persisted.
+function hasFreshDelivery(useFahrenheit) {
+  try {
+    var last = JSON.parse(localStorage.getItem(LAST_DELIVERY_KEY));
+    if (!last || last.useFahrenheit !== useFahrenheit) return false;
+    var age = Date.now() - last.time;
+    return age >= 0 && age < FRESH_WINDOW_MS;
+  } catch (e) {
+    return false;
+  }
+}
+
+function onFetchFailed(message) {
+  console.log('weather: ' + message);
+  // Let the next trigger retry immediately instead of being deduped.
+  lastStart = null;
 }
 
 function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
@@ -76,25 +119,58 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
     '&current=temperature_2m,weather_code' +
     (useFahrenheit ? '&temperature_unit=fahrenheit' : '');
 
-  xhrRequest(url, 'GET', function (responseText) {
-    var json = JSON.parse(responseText);
-    Pebble.sendAppMessage({
-      weatherTemp: Math.round(json.current.temperature_2m),
-      weatherIconIndex: iconForCode(json.current.weather_code),
-    });
-  });
+  xhrRequest(
+    url,
+    'GET',
+    function (responseText) {
+      var json;
+      try {
+        json = JSON.parse(responseText);
+      } catch (e) {
+        onFetchFailed('bad response');
+        return;
+      }
+      Pebble.sendAppMessage(
+        {
+          weatherTemp: Math.round(json.current.temperature_2m),
+          weatherIconIndex: iconForCode(json.current.weather_code),
+        },
+        function () {
+          recordDelivery(useFahrenheit);
+        },
+        function () {
+          onFetchFailed('send to watch failed');
+        }
+      );
+    },
+    function () {
+      onFetchFailed('request failed');
+    }
+  );
 }
 
 function updateWeather(useFahrenheit) {
+  var now = Date.now();
+  if (
+    lastStart &&
+    lastStart.useFahrenheit === useFahrenheit &&
+    now - lastStart.time < DEDUPE_WINDOW_MS
+  ) {
+    console.log('weather: duplicate request skipped');
+    return;
+  }
+  lastStart = { time: now, useFahrenheit: useFahrenheit };
+
   navigator.geolocation.getCurrentPosition(
     function (pos) {
       fetchAndSendWeather(pos.coords.latitude, pos.coords.longitude, useFahrenheit);
     },
     function (err) {
-      console.log('weather: location error: ' + err.message);
+      onFetchFailed('location error: ' + err.message);
     },
     { timeout: 15000, maximumAge: 60000 }
   );
 }
 
 module.exports.updateWeather = updateWeather;
+module.exports.hasFreshDelivery = hasFreshDelivery;

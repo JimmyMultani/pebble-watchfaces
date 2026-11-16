@@ -19,7 +19,7 @@ default document order (cloud outline, cloud detail, then its 4 drop
 commands) to drops first, cloud last — same byte-level reorder technique as
 `heart-icon.pdc` below (geometry unchanged, draw order only). This is what
 makes the drops' data-refresh fall animation (see
-`WEATHER_ICON_INDEX_LIGHT_RAIN` in `src/c/main.c`) genuinely covered by the
+`WEATHER_ICON_INDEX_LIGHT_RAIN` in `src/c/weather_anim.c`) genuinely covered by the
 cloud while a drop is still tucked up inside its silhouette, rather than
 rendering on top of it — Pebble draws a `GDrawCommandImage`'s command list
 strictly in order, with no separate z-index to fake the layering otherwise.
@@ -27,7 +27,7 @@ strictly in order, with no separate z-index to fake the layering otherwise.
 `weather-heavy-rain.pdc`'s command order was swapped the same way (default
 document order was cloud outline, cloud detail, then its 4 streak commands
 — now streaks first, cloud last), for the same reason: its data-refresh
-fall animation (see `WEATHER_ICON_INDEX_HEAVY_RAIN` in `src/c/main.c`)
+fall animation (see `WEATHER_ICON_INDEX_HEAVY_RAIN` in `src/c/weather_anim.c`)
 needs a streak genuinely covered by the cloud while still tucked up inside
 its silhouette.
 
@@ -35,7 +35,7 @@ its silhouette.
 document order was cloud outline, cloud detail, then its 2 flakes' 4 line
 commands — now the 4 flake-line commands first, cloud/detail last), for
 the same reason: its data-refresh fall animation (see
-`WEATHER_ICON_INDEX_LIGHT_SNOW` in `src/c/main.c`) needs each flake
+`WEATHER_ICON_INDEX_LIGHT_SNOW` in `src/c/weather_anim.c`) needs each flake
 genuinely covered by the cloud while still tucked up inside its
 silhouette.
 
@@ -43,7 +43,7 @@ silhouette.
 document order was cloud outline, cloud detail, then its 3 flakes' 6 line
 commands — now the 6 flake-line commands first, cloud/detail last), for
 the same reason: its data-refresh fall animation (see
-`WEATHER_ICON_INDEX_HEAVY_SNOW` in `src/c/main.c`) needs each flake
+`WEATHER_ICON_INDEX_HEAVY_SNOW` in `src/c/weather_anim.c`) needs each flake
 genuinely covered by the cloud while still tucked up inside its
 silhouette.
 
@@ -51,7 +51,7 @@ silhouette.
 document order was sun disc, its 2 rays, cloud outline, cloud detail, then
 its 3 drizzle-mark commands — now sun, rays, the 3 marks, cloud/detail
 last), for the same reason: its data-refresh fall animation (see
-`WEATHER_ICON_INDEX_GENERIC` in `src/c/main.c`) needs each mark genuinely
+`WEATHER_ICON_INDEX_GENERIC` in `src/c/weather_anim.c`) needs each mark genuinely
 covered by the cloud while still tucked up inside its silhouette. The sun
 disc and rays keep their original relative position (still before the
 cloud), preserving the existing sun-partly-covered-by-cloud occlusion

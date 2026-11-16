@@ -2090,6 +2090,10 @@ static void start_weather_animation(int icon_index) {
       WEATHER_ANIM_INTERVAL_MS[icon_index], weather_anim_timer_callback, NULL);
 }
 
+// Defined in the Health section below.
+static bool update_steps_data();
+static bool update_heart_rate_data();
+
 static void inbox_received_callback(DictionaryIterator *iterator, void *context) {
   // Clay's `select` fields always send string values (e.g. "1"), never
   // coerced to numbers unlike slider/numeric input — see @rebble/clay's
@@ -2117,6 +2121,13 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     s_right_slot = (SlotType)atoi(right_slot_tuple->value->cstring);
     persist_write_int(PERSIST_KEY_RIGHT_SLOT, s_right_slot);
   }
+
+  // update_steps_data/update_heart_rate_data skip querying while their slot
+  // is hidden, so a slot change that just brought one on screen needs a
+  // fresh read here rather than showing a stale (or never-read) value until
+  // the next health event. The redraw below covers both.
+  update_steps_data();
+  update_heart_rate_data();
 
   Tuple *use_fahrenheit_tuple = dict_find(iterator, MESSAGE_KEY_weatherUseFahrenheit);
   if (use_fahrenheit_tuple) {
@@ -2259,6 +2270,15 @@ static void outbox_failed_callback(DictionaryIterator *iterator, AppMessageResul
   APP_LOG(APP_LOG_LEVEL_ERROR, "AppMessage outbox failed: %d", reason);
 }
 
+// Whether any of the 4 slots currently displays this complication. Every
+// layer_mark_dirty() is a full-window repaint (see issue #75), so the
+// battery/health handlers below use this to skip redraws -- and, for health,
+// skip the queries themselves -- for data nothing on screen shows.
+static bool slot_is_shown(SlotType type) {
+  return s_top_slot == type || s_bottom_slot == type ||
+         s_left_slot == type || s_right_slot == type;
+}
+
 // ============================================================================
 // Battery
 // ============================================================================
@@ -2272,25 +2292,37 @@ static void update_battery_data() {
   apply_battery_state(battery_state_service_peek());
 }
 
+// Battery state is always tracked (a cheap peek, and it keeps the value
+// current if a settings save moves SLOT_BATTERY on screen later), but only
+// redraws when the displayed value actually changed and is visible.
 static void battery_handler(BatteryChargeState charge) {
+  bool changed = charge.charge_percent != s_battery_percent ||
+                 charge.is_charging != s_battery_charging;
   apply_battery_state(charge);
-  layer_mark_dirty(s_canvas_layer);
+  if (changed && slot_is_shown(SLOT_BATTERY)) {
+    layer_mark_dirty(s_canvas_layer);
+  }
 }
 
 // ============================================================================
 // Health
 // ============================================================================
 
-static void update_steps_data() {
+// Returns whether the displayed step count changed. No-op (and no health
+// query) while no slot shows steps -- inbox_received_callback re-calls this
+// after any slot change, so the value is fresh the moment it appears.
+static bool update_steps_data() {
+  if (!slot_is_shown(SLOT_STEPS)) return false;
   time_t start = time_start_of_today();
   time_t end = time(NULL);
   HealthServiceAccessibilityMask mask =
       health_service_metric_accessible(HealthMetricStepCount, start, end);
-  if (mask & HealthServiceAccessibilityMaskAvailable) {
-    s_steps_count = health_service_sum_today(HealthMetricStepCount);
-  } else {
-    s_steps_count = NO_STEPS_READING;
-  }
+  int32_t new_steps = (mask & HealthServiceAccessibilityMaskAvailable)
+      ? health_service_sum_today(HealthMetricStepCount)
+      : NO_STEPS_READING;
+  bool changed = new_steps != s_steps_count;
+  s_steps_count = new_steps;
+  return changed;
 }
 
 // Mirrors time_anim_timer_callback's single-timer burst pattern (see
@@ -2314,7 +2346,15 @@ static void start_heart_pulse_animation() {
   }
 }
 
-static void update_heart_rate_data() {
+// Returns whether the displayed bpm changed. Same visibility gate as
+// update_steps_data. While hidden, s_heart_rate_initialized is cleared so
+// the first reading after the slot reappears is treated like a fresh launch
+// (no pulse for "changing" away from a stale value nobody saw).
+static bool update_heart_rate_data() {
+  if (!slot_is_shown(SLOT_HEART)) {
+    s_heart_rate_initialized = false;
+    return false;
+  }
   time_t now = time(NULL);
   HealthServiceAccessibilityMask mask =
       health_service_metric_accessible(HealthMetricHeartRateBPM, now, now);
@@ -2327,11 +2367,13 @@ static void update_heart_rate_data() {
   // changed -- health_handler in particular fires on any HealthEventType,
   // including ones unrelated to heart rate, so this comparison is what
   // keeps the icon from pulsing on data that didn't move.
-  if (s_heart_rate_initialized && new_bpm != s_heart_rate_bpm) {
+  bool changed = new_bpm != s_heart_rate_bpm;
+  if (s_heart_rate_initialized && changed) {
     start_heart_pulse_animation();
   }
   s_heart_rate_bpm = new_bpm;
   s_heart_rate_initialized = true;
+  return changed;
 }
 
 // Only refreshes the metric(s) the firing HealthEventType actually documents
@@ -2340,25 +2382,30 @@ static void update_heart_rate_data() {
 // event regardless of type -- HealthEventSleepUpdate/HealthEventMetricAlert/
 // HealthEventHRVUpdate cover metrics this face doesn't show at all (no sleep
 // or HRV complication, and no health_service_register_metric_alert call), so
-// there's nothing to refresh or redraw for them.
+// there's nothing to refresh or redraw for them. Likewise only redraws when
+// a displayed value actually moved -- movement/heart-rate events fire often
+// while active, and each redraw is a full-window repaint (issue #75).
 static void health_handler(HealthEventType event, void *context) {
+  bool changed = false;
   switch (event) {
     case HealthEventSignificantUpdate:
       // "All data is considered as outdated" -- e.g. right after subscribing,
       // or on a day rollover -- so refresh everything this face tracks.
-      update_steps_data();
-      update_heart_rate_data();
+      changed |= update_steps_data();
+      changed |= update_heart_rate_data();
       break;
     case HealthEventMovementUpdate:
-      update_steps_data();
+      changed = update_steps_data();
       break;
     case HealthEventHeartRateUpdate:
-      update_heart_rate_data();
+      changed = update_heart_rate_data();
       break;
     default:
       return;
   }
-  layer_mark_dirty(s_canvas_layer);
+  if (changed) {
+    layer_mark_dirty(s_canvas_layer);
+  }
 }
 
 // ============================================================================

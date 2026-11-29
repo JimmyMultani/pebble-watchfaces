@@ -5,12 +5,22 @@ on:
     paths:
       - 'watchfaces/**'
       - '.github/workflows/emulator-smoke-test.yml'
+      # Toolchain pins -- a version bump changes what every watchface is
+      # built and run with, even though no watchface file changed.
+      - '.pebble-tool-version'
+      - '.pebble-sdk-version'
+      - '.python-version'
   push:
     branches:
       - main
     paths:
       - 'watchfaces/**'
       - '.github/workflows/emulator-smoke-test.yml'
+      # Toolchain pins -- a version bump changes what every watchface is
+      # built and run with, even though no watchface file changed.
+      - '.pebble-tool-version'
+      - '.pebble-sdk-version'
+      - '.python-version'
   workflow_dispatch:
 
 jobs:

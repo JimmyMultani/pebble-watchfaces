@@ -146,17 +146,11 @@ jobs:
           PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
           PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
           PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
-        run: |
-          if [ -z "$PEBBLE_FIREBASE_ID_TOKEN" ] || [ -z "$PEBBLE_FIREBASE_REFRESH_TOKEN" ]; then
-            echo "::error::PEBBLE_FIREBASE_ID_TOKEN or PEBBLE_FIREBASE_REFRESH_TOKEN is empty. Re-sync the secrets from a local pebble-tool session before retrying."
-            exit 1
-          fi
-          pebble login \
-            --id-token "$PEBBLE_FIREBASE_ID_TOKEN" \
-            --refresh-token "$PEBBLE_FIREBASE_REFRESH_TOKEN" \
-            --local-id "$PEBBLE_FIREBASE_LOCAL_ID" \
-            --expires-in 0 \
-            --no-open-browser
+        # Refreshes up front so publish always runs with a fresh id token, and
+        # a dead refresh token fails here with a clear error rather than as a
+        # bare 401 inside `pebble publish`. See the script for why plain
+        # `pebble login --refresh-token` isn't enough.
+        run: .github/scripts/pebble-firebase-login.sh
 
       # pebble publish captures a rollover GIF from the emulator for the App
       # Store listing on every publish (not just the first), and shells out to
@@ -189,16 +183,12 @@ jobs:
 
           pebble publish "${publish_args[@]}"
 
-      # The login step above bootstraps a session with --expires-in 0, so the
-      # first authenticated call pebble-tool makes (inside "Publish to Pebble
-      # App Store") is what actually triggers FirebaseAccount._refresh_id_token
-      # and rotates the refresh token — Google invalidates the old one on use.
-      # This step MUST run after that publish step, not right after login: the
-      # credential file on disk only reflects the truly-rotated token once an
-      # authenticated call has actually been made. Persisting right after
-      # login (the original approach) captured the pre-rotation token, leaving
-      # the *actually*-used rotated token stranded on the runner and the next
-      # run stuck with a token Google had already invalidated.
+      # The login step above refreshes the session up front (see
+      # .github/scripts/pebble-firebase-login.sh), so the credential file
+      # already holds whatever refresh token Google handed back. This still
+      # runs after publish rather than right after login so that, if
+      # pebble-tool ever refreshes again mid-publish, the newest token is the
+      # one saved.
       # if: always() so a rotation that happened before an unrelated publish
       # failure still gets saved; continue-on-error so a problem here (e.g. an
       # expired admin PAT) can't fail this run after publish already succeeded.

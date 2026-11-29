@@ -60,65 +60,40 @@ jobs:
           uv tool install pebble-tool==${{ steps.versions.outputs.pebble_tool }} --python ${{ steps.versions.outputs.python }}
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # Bootstraps a session from the currently stored secrets. --expires-in 0
-      # marks the id token as already expired so the forced-refresh step below
-      # is guaranteed to actually hit the refresh endpoint rather than no-op.
-      #
-      # `pebble login` treats an empty --id-token as "not provided" and falls
-      # back to an interactive browser OAuth flow instead of erroring -- which
-      # just hangs forever with --no-open-browser in headless CI until the job
-      # hits its timeout. Fail fast instead if the secrets came back empty.
-      - name: Bootstrap pebble-tool session from stored credentials
+      # Bootstraps a session from the stored secrets and forces a real token
+      # refresh, failing the run if the refresh token is rejected. See the
+      # script for why plain `pebble login --refresh-token` can't do this:
+      # pebble-tool drops the refresh token, which left this workflow green
+      # for months while refreshing nothing.
+      - name: Bootstrap and refresh pebble-tool session
         timeout-minutes: 5
         env:
           PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
           PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
           PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
-        run: |
-          if [ -z "$PEBBLE_FIREBASE_ID_TOKEN" ] || [ -z "$PEBBLE_FIREBASE_REFRESH_TOKEN" ]; then
-            echo "::error::PEBBLE_FIREBASE_ID_TOKEN or PEBBLE_FIREBASE_REFRESH_TOKEN is empty. Re-sync the secrets from a local pebble-tool session before retrying."
-            exit 1
-          fi
-          pebble login \
-            --id-token "$PEBBLE_FIREBASE_ID_TOKEN" \
-            --refresh-token "$PEBBLE_FIREBASE_REFRESH_TOKEN" \
-            --local-id "$PEBBLE_FIREBASE_LOCAL_ID" \
-            --expires-in 0 \
-            --no-open-browser
-
-      # `pebble login` only stores the bootstrap credentials to disk -- it
-      # doesn't itself call the refresh endpoint. Force the same refresh call
-      # pebble-tool would otherwise only make lazily on its first
-      # authenticated API request (FirebaseAccount.get_access_token(), via
-      # its internal get_credentials()/_needs_refresh()/_refresh_id_token()).
-      - name: Force a token refresh
-        timeout-minutes: 5
-        run: |
-          pebble_tool_dir="$(uv tool dir)/pebble-tool"
-          "$pebble_tool_dir/bin/python3" -c "
-          from pebble_tool.firebase_account import get_default_firebase_account
-          get_default_firebase_account().get_access_token()
-          "
+        run: .github/scripts/pebble-firebase-login.sh
 
       # Guards against a missing/incomplete creds file before touching
-      # secrets -- see release-please.yml's matching guard and comment for
-      # why: an unconditional `jq | gh secret set` here previously overwrote
-      # good secrets with empty strings when the creds file lookup failed.
+      # secrets -- an unconditional `jq | gh secret set` once overwrote good
+      # secrets with empty strings (and later the literal string "null").
+      # Unlike release-please.yml's best-effort copy of this step, a failure
+      # here fails the run: persisting is this workflow's whole job, and a
+      # warning-only skip is exactly how it went unnoticed before.
       - name: Persist refreshed Firebase credentials
         env:
           GH_TOKEN: ${{ secrets.GH_SECRETS_ADMIN_TOKEN }}
         run: |
           creds_file="$HOME/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json"
           if [ ! -f "$creds_file" ]; then
-            echo "::warning::No credentials file at $creds_file -- skipping secret persistence."
-            exit 0
+            echo "::error::No credentials file at $creds_file -- nothing to persist."
+            exit 1
           fi
           id_token=$(jq -r '.id_token // empty' "$creds_file")
           refresh_token=$(jq -r '.refresh_token // empty' "$creds_file")
           local_id=$(jq -r '.firebase_user_id // empty' "$creds_file")
           if [ -z "$id_token" ] || [ -z "$refresh_token" ]; then
-            echo "::warning::Credentials file is missing id_token/refresh_token -- skipping secret persistence."
-            exit 0
+            echo "::error::Credentials file is missing id_token/refresh_token -- refusing to persist."
+            exit 1
           fi
           printf '%s' "$id_token" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
           printf '%s' "$refresh_token" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"

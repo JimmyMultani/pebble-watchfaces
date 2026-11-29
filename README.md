@@ -101,7 +101,24 @@ release gets no PR and no release. Merging that PR:
 `pebble publish` authenticates in CI via a Firebase credential stored in
 repo secrets (`PEBBLE_FIREBASE_ID_TOKEN`, `PEBBLE_FIREBASE_REFRESH_TOKEN`,
 `PEBBLE_FIREBASE_LOCAL_ID`) rather than the normal interactive-browser
-`pebble login` flow.
+`pebble login` flow. `.github/scripts/pebble-firebase-login.sh` turns those
+into a refreshed pebble-tool session (working around pebble-tool's
+`--id-token` login dropping the refresh token), and
+`keep-firebase-token-alive.yml` refreshes and re-saves them every 12 hours.
+
+### Re-syncing the App Store credentials
+
+If the keep-alive or a publish fails on the refresh token, copy a fresh
+session from a local `pebble login` (macOS path shown):
+
+```sh
+creds="$HOME/Library/Application Support/Pebble SDK/oauth_firebase/firebase_oauth_storage.json"
+pebble login --status   # should say "Developer link: linked"
+jq -j '.id_token' "$creds" | gh secret set PEBBLE_FIREBASE_ID_TOKEN
+jq -j '.refresh_token' "$creds" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN
+jq -j '.firebase_user_id' "$creds" | gh secret set PEBBLE_FIREBASE_LOCAL_ID
+gh workflow run keep-firebase-token-alive.yml   # confirm it goes green
+```
 
 ### First publish for a new watchface
 

@@ -5,13 +5,15 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-  pull-requests: write
+# Each job declares its own permissions; nothing is granted workflow-wide.
+permissions: {}
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       paths_released: ${{ steps.release.outputs.paths_released }}
       release_info: ${{ steps.map.outputs.release_info }}
@@ -41,10 +43,14 @@ jobs:
           ')
           echo "release_info=$release_info" >> "$GITHUB_OUTPUT"
 
-  build-and-publish:
+  # Builds without id-token permission, so no build-time dependency (yarn
+  # packages, pebble-tool, the SDK) can mint an App Store publish token.
+  build:
     needs: release-please
     if: needs.release-please.outputs.paths_released != '[]' && needs.release-please.outputs.paths_released != ''
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -56,13 +62,7 @@ jobs:
           RELEASE_INFO: ${{ needs.release-please.outputs.release_info }}
           PATH_KEY: ${{ matrix.path }}
         run: |
-          info=$(printf '%s' "$RELEASE_INFO" | jq -c --arg p "$PATH_KEY" '.[$p]')
-          echo "tag_name=$(printf '%s' "$info" | jq -r '.tag_name')" >> "$GITHUB_OUTPUT"
-          {
-            echo "body<<RELEASE_BODY_EOF"
-            printf '%s' "$info" | jq -r '.body'
-            echo "RELEASE_BODY_EOF"
-          } >> "$GITHUB_OUTPUT"
+          echo "tag_name=$(printf '%s' "$RELEASE_INFO" | jq -r --arg p "$PATH_KEY" '.[$p].tag_name')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:
@@ -129,94 +129,97 @@ jobs:
           watchface=$(basename "${{ matrix.path }}")
           gh release upload "$TAG_NAME" "${{ matrix.path }}/build/${watchface}.pbw" --repo "${{ github.repository }}"
 
-      # pebble-tool auto-refreshes the id token from the stored refresh token
-      # (see FirebaseAccount._refresh_id_token) on every subsequent command, so
-      # this bootstraps a session good for the rest of the job even though the
-      # bootstrap id_token itself may already be stale.
-      #
-      # `pebble login` treats an empty --id-token as "not provided" and falls
-      # back to an interactive browser OAuth flow instead of erroring -- which
-      # just hangs forever with --no-open-browser in headless CI until the job
-      # hits its timeout. Fail fast instead if the secrets came back empty
-      # (e.g. a previous run's persist step wrote empty values -- see the
-      # guard in "Persist rotated Firebase credentials for next run" below).
-      - name: Authenticate pebble-tool for App Store publish
-        timeout-minutes: 5
+      - name: Upload .pbw for the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: pbw-${{ steps.info.outputs.tag_name }}
+          path: ${{ matrix.path }}/build/*.pbw
+          if-no-files-found: error
+
+  # Uploads the release to the Pebble App Store with a GitHub Actions OIDC
+  # token -- no stored credentials. The App Store only accepts tokens from
+  # this workflow file on main; that trust is configured per app in the
+  # developer dashboard ("Publish from GitHub Actions").
+  #
+  # Deliberately runs no third-party code: only GitHub's own actions plus curl
+  # and jq, so nothing else can get at the id-token permission.
+  publish:
+    needs: [release-please, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJson(needs.release-please.outputs.paths_released) }}
+    steps:
+      - name: Resolve release info for this watchface
+        id: info
         env:
-          PEBBLE_FIREBASE_ID_TOKEN: ${{ secrets.PEBBLE_FIREBASE_ID_TOKEN }}
-          PEBBLE_FIREBASE_REFRESH_TOKEN: ${{ secrets.PEBBLE_FIREBASE_REFRESH_TOKEN }}
-          PEBBLE_FIREBASE_LOCAL_ID: ${{ secrets.PEBBLE_FIREBASE_LOCAL_ID }}
-        # Refreshes up front so publish always runs with a fresh id token, and
-        # a dead refresh token fails here with a clear error rather than as a
-        # bare 401 inside `pebble publish`. See the script for why plain
-        # `pebble login --refresh-token` isn't enough.
-        run: .github/scripts/pebble-firebase-login.sh
+          RELEASE_INFO: ${{ needs.release-please.outputs.release_info }}
+          PATH_KEY: ${{ matrix.path }}
+        run: |
+          echo "tag_name=$(printf '%s' "$RELEASE_INFO" | jq -r --arg p "$PATH_KEY" '.[$p].tag_name')" >> "$GITHUB_OUTPUT"
 
-      # pebble publish captures a rollover GIF from the emulator for the App
-      # Store listing on every publish (not just the first), and shells out to
-      # ffmpeg to encode it — ubuntu-latest doesn't ship it by default.
-      - name: Install ffmpeg for App Store screenshot capture
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      # Only package.json and store-assets/ are needed -- no dependencies are
+      # installed in this job.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.info.outputs.tag_name }}
+          sparse-checkout: |
+            ${{ matrix.path }}/package.json
+            ${{ matrix.path }}/store-assets
+          sparse-checkout-cone-mode: false
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: pbw-${{ steps.info.outputs.tag_name }}
+          path: ${{ matrix.path }}/build
+
+      # Mirrors the form pebble-tool's `pebble publish` sends for an existing
+      # app (pebble_tool/commands/publish.py, _upload_release). Creating a
+      # brand-new listing is a one-time local step -- see README.
       - name: Publish to Pebble App Store
         working-directory: ${{ matrix.path }}
-        timeout-minutes: 20
+        timeout-minutes: 10
         env:
-          RELEASE_NOTES: ${{ steps.info.outputs.body }}
+          RELEASE_INFO: ${{ needs.release-please.outputs.release_info }}
+          PATH_KEY: ${{ matrix.path }}
+          API_BASE: https://appstore-api.repebble.com
         run: |
-          description=$(jq -r '.pebble.appStoreDescription // empty' package.json)
-          category=$(jq -r '.pebble.appStoreCategory // empty' package.json)
+          set -euo pipefail
+          app_id=$(jq -r '.pebble.appStoreId // empty' package.json)
+          version=$(jq -r '.version' package.json)
+          if [ -z "$app_id" ]; then
+            echo "::error::No pebble.appStoreId in $PATH_KEY/package.json. Do the first publish locally and record the app ID (see README)."
+            exit 1
+          fi
+          release_notes=$(printf '%s' "$RELEASE_INFO" | jq -r --arg p "$PATH_KEY" '.[$p].body')
 
-          publish_args=(--non-interactive --is-published --release-notes "$RELEASE_NOTES")
-          [ -n "$description" ] && publish_args+=(--description "$description")
-          [ -n "$category" ] && publish_args+=(--category "$category")
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$API_BASE" | jq -r .value)
+          echo "::add-mask::$token"
 
-          # Curated static screenshots (see store-assets/) replace pebble-tool's
-          # default emulator-GIF auto-capture, which grabs whatever the
-          # watchface happens to render at a random moment -- see issue #101.
-          # Falls back to auto-capture for any watchface without curated
-          # screenshots committed yet.
+          watchface=$(basename "$PATH_KEY")
+          form=(
+            --form-string "version=$version"
+            --form-string "releaseNotes=$release_notes"
+            --form-string "isPublished=true"
+            --form-string "replaceScreenshots=false"
+            -F "pbwFile=@build/${watchface}.pbw"
+          )
+          # Curated screenshots (see issue #101), uploaded per platform as
+          # screenshots_<platform>, taken from the <platform>_*_screenshot.png
+          # filename.
           shopt -s nullglob
-          screenshots=(store-assets/*_screenshot.png)
-          shopt -u nullglob
-          [ "${#screenshots[@]}" -gt 0 ] && publish_args+=(--screenshots "${screenshots[@]}")
+          for shot in store-assets/*_screenshot.png; do
+            platform=$(basename "$shot" | cut -d_ -f1)
+            form+=(-F "screenshots_${platform}=@${shot};type=image/png")
+          done
 
-          pebble publish "${publish_args[@]}"
-
-      # The login step above refreshes the session up front (see
-      # .github/scripts/pebble-firebase-login.sh), so the credential file
-      # already holds whatever refresh token Google handed back. This still
-      # runs after publish rather than right after login so that, if
-      # pebble-tool ever refreshes again mid-publish, the newest token is the
-      # one saved.
-      # if: always() so a rotation that happened before an unrelated publish
-      # failure still gets saved; continue-on-error so a problem here (e.g. an
-      # expired admin PAT) can't fail this run after publish already succeeded.
-      # Guards against a missing/incomplete creds file (e.g. the login step
-      # above never ran, or was cancelled) before touching secrets. Without
-      # this, `jq` failing to find the file prints nothing, and that empty
-      # output was still piped straight into `gh secret set` -- silently
-      # overwriting good secrets with empty strings. That empty value then
-      # made every subsequent `pebble login` fall into the interactive
-      # browser OAuth flow (see the guard above) and hang for hours.
-      - name: Persist rotated Firebase credentials for next run
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GH_SECRETS_ADMIN_TOKEN }}
-        run: |
-          creds_file="$HOME/.local/share/pebble-sdk/oauth_firebase/firebase_oauth_storage.json"
-          if [ ! -f "$creds_file" ]; then
-            echo "::warning::No credentials file at $creds_file -- skipping secret persistence."
-            exit 0
-          fi
-          id_token=$(jq -r '.id_token // empty' "$creds_file")
-          refresh_token=$(jq -r '.refresh_token // empty' "$creds_file")
-          local_id=$(jq -r '.firebase_user_id // empty' "$creds_file")
-          if [ -z "$id_token" ] || [ -z "$refresh_token" ]; then
-            echo "::warning::Credentials file is missing id_token/refresh_token -- skipping secret persistence."
-            exit 0
-          fi
-          printf '%s' "$id_token" | gh secret set PEBBLE_FIREBASE_ID_TOKEN --repo "${{ github.repository }}"
-          printf '%s' "$refresh_token" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN --repo "${{ github.repository }}"
-          printf '%s' "$local_id" | gh secret set PEBBLE_FIREBASE_LOCAL_ID --repo "${{ github.repository }}"
+          curl -sS --fail-with-body --max-time 300 \
+            -H "Authorization: Bearer $token" \
+            "${form[@]}" \
+            "$API_BASE/api/dashboard/apps/$app_id/releases"
+          echo

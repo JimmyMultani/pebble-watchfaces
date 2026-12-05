@@ -13,6 +13,7 @@
   "pebble": {
     "displayName": "Glitch",
     "uuid": "97ddf99c-b8c7-4a9d-a106-dc9284535a73",
+    "appStoreId": "334f1266fd1c4c97bbd2e502",
     "appStoreDescription": "A pixel-art watchface with blocky pixel-grid digits and corner-bracket complications for weather, heart rate, steps, and battery. Design and digit shapes modeled on M8 by Tasos Papalyras (rdnt), a Wear OS watch face released under the MIT License: https://github.com/rdnt/m8",
     "appStoreCategory": "daily",
     "sdkVersion": "3",

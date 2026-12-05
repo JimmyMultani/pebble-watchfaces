@@ -51,8 +51,8 @@ topic under `docs/gotchas/`. Summary below, grouped the same way.
 - gabbro's real display is 260×260, not 180×180 — check actual SDK platform dimensions before hand-deriving layout constants from a screen size.
 
 **Emulator quirks** — [docs/gotchas/emulator-quirks.md](docs/gotchas/emulator-quirks.md)
-- Emulator health-data injection (`emu-steps`, `emu-heart-rate`) doesn't propagate to `health_service_*` reads on this pinned SDK — verify what compiles/branches correctly, note live values as unverified pending real hardware.
-- `emu-battery --percent` works; `--charging` doesn't propagate, and the subscribe event never fires — poll `battery_state_service_peek()` on a timer instead.
+- `emu-steps` reaches `health_service_sum_today()` and fires `HealthEventMovementUpdate`, but back-to-back injections can be throttled — `emu-heart-rate` still never reaches `health_service_peek_current_value()`, so note live heart rate as unverified pending real hardware.
+- `emu-battery` (`--percent` and `--charging`) propagates to both `battery_state_service_peek()` and the subscribed handler on the current toolchain.
 - QEMU's SDL emulator window can freeze on a stale frame across repeated `pebble install`s even though the framebuffer is current — `pebble kill` then reinstall to force a fresh window; a *partial*-redraw artifact (a genuinely corrupted glyph) can still survive that, fixable by nudging the window's position to force SDL to fully repaint.
 - To stress-test badge content growth, hardcode the test value at the C source rather than relying on `pebble send-app-message`/Clay sync, which can race with pkjs's own settings sync in the emulator — and if the same value is also set from a live AppMessage handler, pin it there too, or that handler overwrites the hardcoded default within seconds.
 - `pebble screenshot`/`pebble logs` can fail outright (handshake timeout) in a sandboxed dev environment even though `pebble install` works fine — fall back to macOS `screencapture`, with the window focus-switch and the capture issued in one `osascript` call so a separate Bash call can't let the terminal steal focus back first.

@@ -1,39 +1,36 @@
 # Emulator quirks (classic SDK)
 
 QEMU/`pebble-tool` behavior that doesn't match what a feature actually
-does on real hardware, found on this pinned SDK/`pebble-tool` combination
-(SDK 4.17, `pebble-tool` v5.0.39).
+does on real hardware. Most entries were found on SDK 4.17 with
+`pebble-tool` v5.0.39; the health and battery entries below were
+re-verified on SDK 4.33.1 and 4.44 with `pebble-tool` v5.3.0 (identical
+behavior on both SDKs), and changed since.
 
-- **The emulator's synthetic health-data injection (`pebble emu-steps
-  <count>`, `pebble emu-heart-rate <bpm>`) doesn't propagate to
-  `health_service_*` reads.** The command exits with no error,
-  `health_service_metric_accessible()` correctly reports `Available`
-  throughout, but `health_service_sum_today(HealthMetricStepCount)` and
-  `health_service_peek_current_value(HealthMetricHeartRateBPM)` both stay
-  `0` no matter how long simulated time is advanced afterward — ruling out
-  a lag/aggregation delay. The bundled firmware does contain
-  `activity_test_*` debug symbols, suggesting the real test-data hook is a
-  different, currently unwired mechanism. Capability declaration
+- **`pebble emu-steps <count>` works; `pebble emu-heart-rate <bpm>`
+  doesn't.** Injected steps reach
+  `health_service_sum_today(HealthMetricStepCount)` and fire
+  `HealthEventMovementUpdate` within a few seconds — though a second
+  injection shortly after a first may not fire the event until something
+  re-reads the value (e.g. the minute tick). Injected heart rate never
+  reaches `health_service_peek_current_value(HealthMetricHeartRateBPM)`,
+  which stays `0` even after a minute tick. (On SDK 4.17 / `pebble-tool`
+  5.0.39, steps stayed `0` too.) The bundled firmware does contain
+  `activity_test_*` debug symbols, suggesting the real heart-rate test hook
+  is a different, currently unwired mechanism. Capability declaration
   (`"health"` in `package.json`) also doesn't gate emulator-side
   accessibility — it stays `Available` even with the capability removed
   and a fresh wipe/reinstall, so permission-style gating isn't
   emulator-testable either (same as `"location"` for weather). Real
-  step/heart-rate values should still work on physical hardware — when
-  wiring a `health_service_*` feature, verify what you *can* here
-  (capability compiles, accessibility check branches correctly, fallback
-  path renders) and call out live-value display as unverified pending a
-  real device.
-- **`pebble emu-battery --percent N` does propagate** to
-  `battery_state_service_peek()`/`_sum_today()` reads — genuinely
-  emulator-testable, unlike the health injection above. But its
-  `--charging` flag does not: `.is_charging` stays `false` across repeated
-  injections and long simulated-time jumps, even though `.charge_percent`
-  updates correctly from the same command. Also,
-  `battery_state_service_subscribe()`'s event handler never actually
-  fires on either injection — only a direct `battery_state_service_peek()`
-  polled on a timer (e.g. an existing per-minute tick handler) picks up
-  the change. Don't rely on the subscribed event alone for emulator
-  testing; poll `_peek()` periodically as well.
+  heart-rate values should still work on physical hardware — when wiring
+  a heart-rate feature, verify what you *can* here (capability compiles,
+  accessibility check branches correctly, fallback path renders) and call
+  out live-value display as unverified pending a real device.
+- **`pebble emu-battery` propagates fully**: both `--percent N` and
+  `--charging` reach `battery_state_service_peek()`, and
+  `battery_state_service_subscribe()`'s handler fires within a few
+  seconds, with no tick needed. (On SDK 4.17 / `pebble-tool` 5.0.39,
+  `--charging` never reached `.is_charging` and the subscribed handler
+  never fired, so only a polled `_peek()` saw `--percent` changes.)
 - **QEMU's own SDL display window can freeze on a stale frame across
   repeated `pebble install`s, even though the emulator process and its
   actual framebuffer are current.** `pebble install --emulator emery`

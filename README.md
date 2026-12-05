@@ -72,14 +72,6 @@ under `pr-<number>/`, then linked in the comment as a
 so the images load whether the repo is public or private. Only
 `GITHUB_TOKEN` is involved; no extra credentials to provision.
 
-`.github/workflows/keep-firebase-token-alive.yml` renews the App Store
-Firebase token every 12 hours, and re-enables itself on each run so GitHub's
-60-day inactivity rule for scheduled workflows in public repos can't
-silently pause it. `.github/workflows/keepalive-health-check.yml` backs that
-up on every PR and push to `main`: it fails if the keep-alive is disabled or
-hasn't succeeded in the last 25 hours, well before the token's ~46-hour
-lifetime runs out.
-
 ## Releasing
 
 Releases are per-watchface and driven by [`release-please`](https://github.com/googleapis/release-please)
@@ -93,42 +85,32 @@ release gets no PR and no release. Merging that PR:
 1. Bumps the watchface's `package.json` `version`, updates its `CHANGELOG.md`,
    and tags the release as `<watchface-name>-v<version>` (e.g.
    `glitch-v1.1.0`).
-2. Triggers `build-and-publish`, which builds the `.pbw`, attaches it to the
-   GitHub Release, and runs `pebble publish --non-interactive --is-published`
-   to push the same version live on the Pebble App Store — release and
-   publish happen together, with no separate manual step.
+2. Triggers `build`, which builds the `.pbw` and attaches it to the GitHub
+   Release, then `publish`, which uploads the same `.pbw` (plus any curated
+   `store-assets/*_screenshot.png`) as a live release on the Pebble App
+   Store. Release and publish happen together, with no separate manual step.
 
-`pebble publish` authenticates in CI via a Firebase credential stored in
-repo secrets (`PEBBLE_FIREBASE_ID_TOKEN`, `PEBBLE_FIREBASE_REFRESH_TOKEN`,
-`PEBBLE_FIREBASE_LOCAL_ID`) rather than the normal interactive-browser
-`pebble login` flow. `.github/scripts/pebble-firebase-login.sh` turns those
-into a refreshed pebble-tool session (working around pebble-tool's
-`--id-token` login dropping the refresh token), and
-`keep-firebase-token-alive.yml` refreshes and re-saves them every 12 hours.
-
-### Re-syncing the App Store credentials
-
-If the keep-alive or a publish fails on the refresh token, copy a fresh
-session from a local `pebble login` (macOS path shown):
-
-```sh
-creds="$HOME/Library/Application Support/Pebble SDK/oauth_firebase/firebase_oauth_storage.json"
-pebble login --status   # should say "Developer link: linked"
-jq -j '.id_token' "$creds" | gh secret set PEBBLE_FIREBASE_ID_TOKEN
-jq -j '.refresh_token' "$creds" | gh secret set PEBBLE_FIREBASE_REFRESH_TOKEN
-jq -j '.firebase_user_id' "$creds" | gh secret set PEBBLE_FIREBASE_LOCAL_ID
-gh workflow run keep-firebase-token-alive.yml   # confirm it goes green
-```
+`publish` authenticates with a short-lived GitHub Actions OIDC token, so no
+App Store credentials are stored in the repo. The App Store accepts these
+tokens only from `release-please.yml` on `main`, and only for apps whose
+developer dashboard has "Publish from GitHub Actions" turned on for this
+repo. Only `publish` gets `id-token: write`, and it runs nothing besides
+GitHub's own actions, `curl`, and `jq` -- so no build dependency can mint a
+publish token.
 
 ### First publish for a new watchface
 
-The first time a given watchface is released, there's no existing App Store
-listing yet, so `pebble publish` creates one. That needs a description and
-category, read from that watchface's `package.json`: `pebble.appStoreDescription`
-(required) and `pebble.appStoreCategory` (one of `daily`, `tools`,
-`notifications`, `remotes`, `health`, `games`). App icons are optional — the
-App Store backend auto-generates them from the description if none are
-supplied. Set both fields before merging that watchface's first release PR.
+CI can only publish a new release of an app that already exists, so a new
+watchface's first App Store publish is a one-time local step:
+
+1. From `watchfaces/<name>/`, run `pebble login`, then `pebble publish`
+   (pass `--description` / `--category` from `pebble.appStoreDescription` /
+   `pebble.appStoreCategory` in `package.json` if you keep them there).
+2. In the developer dashboard, turn on "Publish from GitHub Actions" for the
+   new app, using this repo, `.github/workflows/release-please.yml`, and
+   `main`.
+3. Add the app's ID (the `<APP_ID>` in its dashboard URL) to that
+   watchface's `package.json` as `pebble.appStoreId`.
 
 ## Adding a new watchface
 

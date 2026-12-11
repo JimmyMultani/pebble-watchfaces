@@ -81,7 +81,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install system dependencies for the QEMU emulator
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.4
         with:
           packages: libsdl2-2.0-0 libpixman-1-0 libglib2.0-0 libgl1
           version: 1.0

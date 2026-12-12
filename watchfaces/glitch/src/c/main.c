@@ -179,6 +179,7 @@ enum {
   PERSIST_KEY_WEATHER_ICON,
   PERSIST_KEY_WEATHER_FETCHED_AT,
   PERSIST_KEY_WEATHER_FAHRENHEIT,
+  PERSIST_KEY_PAUSE_ANIMATIONS_ASLEEP,
 };
 
 // How long a persisted weather reading counts as fresh enough to skip the
@@ -227,6 +228,10 @@ static int s_hours_glitch_step = -1;
 static int s_minutes_glitch_step = -1;
 static AppTimer *s_time_anim_timer = NULL;
 static bool s_animations_enabled = true;
+// When on (the default), animations are skipped while the watch reports the
+// wearer asleep -- nobody sees them, and every animation frame is a
+// full-window repaint (issue #75). See animations_active.
+static bool s_pause_animations_asleep = true;
 // -1 = at rest (draw_icon_in_rect draws the heart icon at its native size);
 // 0..HEART_PULSE_STEP_COUNT-1 = mid-pulse, indexing
 // HEART_PULSE_SCALE_PERCENT. Same disable/reset handling as the glitch
@@ -960,6 +965,24 @@ static void request_weather_update() {
 // only one weather-icon transition should ever be animating at a time,
 // matching inbox_received_callback's own icon-changed dispatch, which only
 // ever starts one animation per incoming update.
+// Whether health tracking currently reports the wearer asleep. Checked only
+// when an animation is about to start, so it costs one peek per trigger.
+static bool wearer_is_asleep(void) {
+#if defined(PBL_HEALTH)
+  return (health_service_peek_current_activities() &
+          (HealthActivitySleep | HealthActivityRestfulSleep)) != 0;
+#else
+  return false;
+#endif
+}
+
+// The single gate every start_*_animation checks: the user's animations
+// toggle, plus the optional pause while asleep (issue #146).
+static bool animations_active(void) {
+  if (!s_animations_enabled) return false;
+  return !(s_pause_animations_asleep && wearer_is_asleep());
+}
+
 static void cancel_all_weather_anim_timers(void) {
   if (s_weather_anim_timer) {
     app_timer_cancel(s_weather_anim_timer);
@@ -987,7 +1010,7 @@ static void weather_anim_timer_callback(void *context) {
 // one state machine; WEATHER_ANIM_STEP_COUNT/WEATHER_ANIM_INTERVAL_MS
 // supply each icon's own timing.
 static void start_weather_animation(int icon_index) {
-  if (!s_animations_enabled) return;
+  if (!animations_active()) return;
   cancel_all_weather_anim_timers();
   s_weather_anim_icon_index = icon_index;
   s_weather_anim_step = 0;
@@ -1085,6 +1108,15 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
       s_heart_pulse_step = -1;
       cancel_all_weather_anim_timers();
     }
+  }
+
+  // Only affects whether the *next* animation starts (see
+  // animations_active), so unlike animationsEnabled there's nothing in
+  // flight to reset here.
+  Tuple *pause_asleep_tuple = dict_find(iterator, MESSAGE_KEY_pauseAnimationsAsleep);
+  if (pause_asleep_tuple) {
+    s_pause_animations_asleep = pause_asleep_tuple->value->int32 != 0;
+    persist_write_bool(PERSIST_KEY_PAUSE_ANIMATIONS_ASLEEP, s_pause_animations_asleep);
   }
 
   Tuple *temp_tuple = dict_find(iterator, MESSAGE_KEY_weatherTemp);
@@ -1252,7 +1284,7 @@ static void heart_anim_timer_callback(void *context) {
 }
 
 static void start_heart_pulse_animation() {
-  if (!s_animations_enabled) return;
+  if (!animations_active()) return;
   s_heart_pulse_step = 0;
   if (!s_heart_anim_timer) {
     s_heart_anim_timer = app_timer_register(HEART_PULSE_INTERVAL_MS, heart_anim_timer_callback, NULL);
@@ -1357,7 +1389,7 @@ static void time_anim_timer_callback(void *context) {
 // simply never leave -1, so draw_time always takes its plain, non-glitchy
 // path.
 static void start_time_animation(bool new_hour) {
-  if (!s_animations_enabled) return;
+  if (!animations_active()) return;
   s_minutes_glitch_step = 0;
   if (new_hour) {
     s_hours_glitch_step = 0;
@@ -1484,6 +1516,9 @@ static void load_persisted_settings() {
   }
   if (persist_exists(PERSIST_KEY_ANIMATIONS_ENABLED)) {
     s_animations_enabled = persist_read_bool(PERSIST_KEY_ANIMATIONS_ENABLED);
+  }
+  if (persist_exists(PERSIST_KEY_PAUSE_ANIMATIONS_ASLEEP)) {
+    s_pause_animations_asleep = persist_read_bool(PERSIST_KEY_PAUSE_ANIMATIONS_ASLEEP);
   }
   // Stored as the same raw hex int Clay's color tuples send (see
   // inbox_received_callback) so GColorFromHEX is the one place that

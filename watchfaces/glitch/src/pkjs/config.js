@@ -118,6 +118,13 @@ module.exports = [
         label: 'Enable animations',
         defaultValue: true,
       },
+      {
+        type: 'toggle',
+        messageKey: 'pauseAnimationsAsleep',
+        label: 'Pause animations while asleep',
+        description: 'Saves battery by skipping animations while your watch detects you are asleep.',
+        defaultValue: true,
+      },
     ],
   },
   {

@@ -24,6 +24,7 @@ corner-bracket complications for weather, heart rate, steps, and battery.
 - **Light and dark theme presets**, or pick your own background, text,
   and accent colors.
 - **Animations can be turned off** entirely for a fully static face.
+- **Animations pause while you sleep** to save battery (can be turned off).
 
 ## Compatibility
 
@@ -49,7 +50,8 @@ emulator's config webview):
 - **Appearance** — pick the Dark or Light theme preset, or set your own
   background, text, and accent colors individually.
 - **Animations** — turn all animations (digit glitch, heart pulse,
-  weather icon transitions) on or off.
+  weather icon transitions) on or off, and choose whether they pause while
+  your watch detects you're asleep (on by default).
 - **Weather** — toggle between Celsius and Fahrenheit.
 
 ## Weather

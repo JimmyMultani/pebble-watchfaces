@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.4](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.3...glitch-v1.1.4) (2026-12-13)
+
+
+### Performance Improvements
+
+* Batch Glitch step and heart-rate repaints into the minute tick ([#149](https://github.com/JimmyMultani/pebble-watchfaces/issues/149)) ([ac69b2d](https://github.com/JimmyMultani/pebble-watchfaces/commit/ac69b2d91c11b9302755e7230fc48ef51252aaf1)), closes [#147](https://github.com/JimmyMultani/pebble-watchfaces/issues/147)
+* Pause Glitch animations while the wearer is asleep ([#148](https://github.com/JimmyMultani/pebble-watchfaces/issues/148)) ([6794ef6](https://github.com/JimmyMultani/pebble-watchfaces/commit/6794ef6d90a10016eda3db385a463855fd7ebd6e)), closes [#146](https://github.com/JimmyMultani/pebble-watchfaces/issues/146)
+
 ## [1.1.3](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.2...glitch-v1.1.3) (2026-11-16)
 
 

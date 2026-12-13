@@ -1321,29 +1321,28 @@ static bool update_heart_rate_data() {
   return changed;
 }
 
-// Only refreshes the metric(s) the firing HealthEventType actually documents
-// as having changed (see pebble.h's own doc comments on each value), rather
-// than unconditionally re-querying both steps and heart rate on every health
-// event regardless of type -- HealthEventSleepUpdate/HealthEventMetricAlert/
-// HealthEventHRVUpdate cover metrics this face doesn't show at all (no sleep
-// or HRV complication, and no health_service_register_metric_alert call), so
-// there's nothing to refresh or redraw for them. Likewise only redraws when
-// a displayed value actually moved -- movement/heart-rate events fire often
-// while active, and each redraw is a full-window repaint (issue #75).
+// Movement and heart-rate events fire often while the wearer is active, and
+// each redraw is a full-window repaint (issue #75). tick_handler already
+// re-reads both metrics and repaints every minute, so those events are left
+// to it (issue #147): the screen lags by at most a minute, and a heart pulse
+// starts on the tick's own repaint instead of an extra one. The exceptions:
+// HealthEventSignificantUpdate ("all data is considered as outdated", e.g.
+// right after subscribing or on a day rollover) refreshes everything right
+// away, and a metric still showing its placeholder is filled in as soon as a
+// reading exists rather than waiting for the tick. Other event types
+// (sleep, HRV, metric alerts) cover nothing this face shows.
 static void health_handler(HealthEventType event, void *context) {
   bool changed = false;
   switch (event) {
     case HealthEventSignificantUpdate:
-      // "All data is considered as outdated" -- e.g. right after subscribing,
-      // or on a day rollover -- so refresh everything this face tracks.
       changed |= update_steps_data();
       changed |= update_heart_rate_data();
       break;
     case HealthEventMovementUpdate:
-      changed = update_steps_data();
+      if (s_steps_count == NO_STEPS_READING) changed = update_steps_data();
       break;
     case HealthEventHeartRateUpdate:
-      changed = update_heart_rate_data();
+      if (s_heart_rate_bpm == NO_HEART_RATE_READING) changed = update_heart_rate_data();
       break;
     default:
       return;

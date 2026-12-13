@@ -44,7 +44,8 @@
       "themeMode",
       "colorBackground",
       "colorText",
-      "colorAccent"
+      "colorAccent",
+      "pauseAnimationsAsleep"
     ],
     "resources": {
       "media": [

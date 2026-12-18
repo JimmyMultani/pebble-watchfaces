@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.4...glitch-v1.2.0) (2026-12-18)
+
+
+### Features
+
+* Add a "Feels like" temperature complication to Glitch ([#153](https://github.com/JimmyMultani/pebble-watchfaces/issues/153)) ([ca84107](https://github.com/JimmyMultani/pebble-watchfaces/commit/ca84107ca389b67ca25ac436eb7bc5aeb2377e27))
+* Add a Feels like temperature complication to Glitch ([ca84107](https://github.com/JimmyMultani/pebble-watchfaces/commit/ca84107ca389b67ca25ac436eb7bc5aeb2377e27)), refs [#152](https://github.com/JimmyMultani/pebble-watchfaces/issues/152)
+
 ## [1.1.4](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.3...glitch-v1.1.4) (2026-12-13)
 
 

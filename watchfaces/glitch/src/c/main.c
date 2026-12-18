@@ -76,10 +76,18 @@
 // gdraw_command_image_set_bounds_size(), triggered whenever a fresh
 // health_service reading differs from what's currently displayed (see
 // update_heart_rate_data) rather than on every redraw regardless of
-// whether anything changed. Same timer-firing budget/free-first-frame
-// convention as TIME_ANIM_STEP_COUNT above.
+// whether anything changed. Same free-first-frame convention as
+// TIME_ANIM_STEP_COUNT above. HEART_PULSE_INTERVAL_MS is the pulse's
+// rhythm, not a timer period: the pulse has no timer of its own and is
+// sampled by the shared frame timer (see heart_pulse_step_at, issue #151).
 #define HEART_PULSE_STEP_COUNT 4
 #define HEART_PULSE_INTERVAL_MS 70
+// One timer drives both the minute glitch and the heart pulse (issue #151).
+// They usually start on the same tick, and two timers with different
+// periods never line up, so each one's frames cost their own full-window
+// repaint (issue #75). Ticking at the glitch's own interval leaves the
+// glitch exactly as it was.
+#define ANIM_FRAME_INTERVAL_MS TIME_ANIM_INTERVAL_MS
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
@@ -230,14 +238,16 @@ static uint8_t s_battery_percent = 100;
 static bool s_battery_charging = false;
 // -1 = at rest (draw_time draws normally); 0..TIME_ANIM_STEP_COUNT-1 = mid-
 // glitch; reset to -1 the instant the settle frame (step ==
-// TIME_ANIM_STEP_COUNT) has been drawn -- see time_anim_timer_callback.
+// TIME_ANIM_STEP_COUNT) has been drawn -- see anim_frame_timer_callback.
 // Gated behind s_animations_enabled: start_time_animation checks it before
 // ever setting either away from -1, and inbox_received_callback forces both
 // back to -1 (and cancels any in-flight timer) the moment the setting is
 // switched off, so a glitch can't get stuck mid-animation on the display.
 static int s_hours_glitch_step = -1;
 static int s_minutes_glitch_step = -1;
-static AppTimer *s_time_anim_timer = NULL;
+// Shared by the glitch and the heart pulse -- see ANIM_FRAME_INTERVAL_MS.
+// Runs only while at least one of them is mid-animation.
+static AppTimer *s_anim_frame_timer = NULL;
 static bool s_animations_enabled = true;
 // When on (the default), animations are skipped while the watch reports the
 // wearer asleep -- nobody sees them, and every animation frame is a
@@ -248,7 +258,9 @@ static bool s_pause_animations_asleep = true;
 // HEART_PULSE_SCALE_PERCENT. Same disable/reset handling as the glitch
 // steps above -- see inbox_received_callback.
 static int s_heart_pulse_step = -1;
-static AppTimer *s_heart_anim_timer = NULL;
+// When the running pulse started, in ms (see now_ms). Meaningless while
+// s_heart_pulse_step < 0.
+static int64_t s_heart_pulse_started_ms = 0;
 // Suppresses the pulse on the very first heart-rate reading after launch --
 // there's no prior displayed value to have "changed" from yet. See
 // update_heart_rate_data.
@@ -312,8 +324,8 @@ typedef struct {
 
 // Percent-of-native size for each pulse step (0 == the free first frame,
 // piggybacked on the data-refresh's own redraw; HEART_PULSE_STEP_COUNT-1 ==
-// the last step drawn before the final timer firing resets back to -1/100%
-// -- see heart_anim_timer_callback). A grow-then-settle swell -- the settle
+// the last step drawn before the pulse resets back to -1/100% -- see
+// heart_pulse_step_at). A grow-then-settle swell -- the settle
 // frame itself needs no table entry since -1 already means "at rest."
 static const int16_t HEART_PULSE_SCALE_PERCENT[HEART_PULSE_STEP_COUNT] = {
   108, 124, 114, 104,
@@ -1008,6 +1020,64 @@ static void cancel_all_weather_anim_timers(void) {
   s_weather_anim_step = -1;
 }
 
+static int64_t now_ms(void) {
+  time_t seconds;
+  uint16_t millis;
+  time_ms(&seconds, &millis);
+  return (int64_t)seconds * 1000 + millis;
+}
+
+// The pulse step to show elapsed_ms into a pulse, or -1 once it's over.
+// Rounds to the nearest HEART_PULSE_INTERVAL_MS boundary, so sampling it
+// every ANIM_FRAME_INTERVAL_MS keeps each step within about half a frame
+// of where its own 70 ms timer used to put it. Alongside a glitch, the
+// pulse settles one frame after the glitch does.
+static int heart_pulse_step_at(int64_t elapsed_ms) {
+  if (elapsed_ms < 0) elapsed_ms = 0;  // wall clock moved backwards
+  int64_t step = (elapsed_ms + HEART_PULSE_INTERVAL_MS / 2) / HEART_PULSE_INTERVAL_MS;
+  return step >= HEART_PULSE_STEP_COUNT ? -1 : (int)step;
+}
+
+// Advances the glitch by one step per firing (unchanged from when it had
+// its own timer) and resamples the pulse by elapsed time, then reschedules
+// only while either is still mid-animation -- a brief burst, not a
+// free-running timer between ticks (see CLAUDE.md). A glitch row's step is
+// reset to -1 the moment its settle frame (step == TIME_ANIM_STEP_COUNT) is
+// reached, both to mark it done and so the *next* tick's
+// start_time_animation begins from a clean -1.
+static void anim_frame_timer_callback(void *context) {
+  s_anim_frame_timer = NULL;
+  if (s_hours_glitch_step >= 0) s_hours_glitch_step++;
+  if (s_minutes_glitch_step >= 0) s_minutes_glitch_step++;
+  if (s_hours_glitch_step >= TIME_ANIM_STEP_COUNT) s_hours_glitch_step = -1;
+  if (s_minutes_glitch_step >= TIME_ANIM_STEP_COUNT) s_minutes_glitch_step = -1;
+  if (s_heart_pulse_step >= 0) {
+    s_heart_pulse_step = heart_pulse_step_at(now_ms() - s_heart_pulse_started_ms);
+  }
+  layer_mark_dirty(s_canvas_layer);
+  if (s_hours_glitch_step >= 0 || s_minutes_glitch_step >= 0 || s_heart_pulse_step >= 0) {
+    s_anim_frame_timer = app_timer_register(ANIM_FRAME_INTERVAL_MS, anim_frame_timer_callback, NULL);
+  }
+}
+
+// Joins whatever burst is already running rather than starting a second
+// timer, so an animation starting mid-burst shares its frames.
+static void ensure_anim_frame_timer(void) {
+  if (!s_anim_frame_timer) {
+    s_anim_frame_timer = app_timer_register(ANIM_FRAME_INTERVAL_MS, anim_frame_timer_callback, NULL);
+  }
+}
+
+static void cancel_anim_frame_timer(void) {
+  if (s_anim_frame_timer) {
+    app_timer_cancel(s_anim_frame_timer);
+    s_anim_frame_timer = NULL;
+  }
+  s_hours_glitch_step = -1;
+  s_minutes_glitch_step = -1;
+  s_heart_pulse_step = -1;
+}
+
 static void weather_anim_timer_callback(void *context) {
   s_weather_anim_timer = NULL;
   if (s_weather_anim_step >= 0) s_weather_anim_step++;
@@ -1112,17 +1182,7 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     s_animations_enabled = animations_tuple->value->int32 != 0;
     persist_write_bool(PERSIST_KEY_ANIMATIONS_ENABLED, s_animations_enabled);
     if (!s_animations_enabled) {
-      if (s_time_anim_timer) {
-        app_timer_cancel(s_time_anim_timer);
-        s_time_anim_timer = NULL;
-      }
-      s_hours_glitch_step = -1;
-      s_minutes_glitch_step = -1;
-      if (s_heart_anim_timer) {
-        app_timer_cancel(s_heart_anim_timer);
-        s_heart_anim_timer = NULL;
-      }
-      s_heart_pulse_step = -1;
+      cancel_anim_frame_timer();
       cancel_all_weather_anim_timers();
     }
   }
@@ -1295,25 +1355,13 @@ static bool update_steps_data() {
   return changed;
 }
 
-// Mirrors time_anim_timer_callback's single-timer burst pattern (see
-// TIME_ANIM_STEP_COUNT) but for one value instead of two independent rows.
-static void heart_anim_timer_callback(void *context) {
-  s_heart_anim_timer = NULL;
-  if (s_heart_pulse_step >= 0) s_heart_pulse_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool pulse_done = s_heart_pulse_step < 0 || s_heart_pulse_step >= HEART_PULSE_STEP_COUNT;
-  if (s_heart_pulse_step >= HEART_PULSE_STEP_COUNT) s_heart_pulse_step = -1;
-  if (!pulse_done) {
-    s_heart_anim_timer = app_timer_register(HEART_PULSE_INTERVAL_MS, heart_anim_timer_callback, NULL);
-  }
-}
-
+// Step 0 is drawn on the caller's own repaint; later steps come from the
+// shared frame timer (see anim_frame_timer_callback).
 static void start_heart_pulse_animation() {
   if (!animations_active()) return;
   s_heart_pulse_step = 0;
-  if (!s_heart_anim_timer) {
-    s_heart_anim_timer = app_timer_register(HEART_PULSE_INTERVAL_MS, heart_anim_timer_callback, NULL);
-  }
+  s_heart_pulse_started_ms = now_ms();
+  ensure_anim_frame_timer();
 }
 
 // Returns whether the displayed bpm changed. Same visibility gate as
@@ -1381,29 +1429,6 @@ static void health_handler(HealthEventType event, void *context) {
 // Time handling
 // ============================================================================
 
-// Advances whichever glitch step(s) are active and reschedules only while
-// at least one row hasn't reached its settle frame yet -- stopping the
-// timer outright once both are done avoids a free-running timer between
-// ticks, matching this repo's convention of brief app_timer_register()
-// bursts rather than continuous redraws (see CLAUDE.md). A row's step is
-// reset to -1 the moment its settle frame (step == TIME_ANIM_STEP_COUNT)
-// has been drawn, both to mark it done for this callback's own
-// reschedule check and so the *next* tick's start_time_animation begins
-// from a clean -1 rather than a stale finished value.
-static void time_anim_timer_callback(void *context) {
-  s_time_anim_timer = NULL;
-  if (s_hours_glitch_step >= 0) s_hours_glitch_step++;
-  if (s_minutes_glitch_step >= 0) s_minutes_glitch_step++;
-  layer_mark_dirty(s_canvas_layer);
-  bool hours_done = s_hours_glitch_step < 0 || s_hours_glitch_step >= TIME_ANIM_STEP_COUNT;
-  bool minutes_done = s_minutes_glitch_step < 0 || s_minutes_glitch_step >= TIME_ANIM_STEP_COUNT;
-  if (s_hours_glitch_step >= TIME_ANIM_STEP_COUNT) s_hours_glitch_step = -1;
-  if (s_minutes_glitch_step >= TIME_ANIM_STEP_COUNT) s_minutes_glitch_step = -1;
-  if (!hours_done || !minutes_done) {
-    s_time_anim_timer = app_timer_register(TIME_ANIM_INTERVAL_MS, time_anim_timer_callback, NULL);
-  }
-}
-
 // Kicks off the minute row's glitch on every tick (MINUTE_UNIT fires
 // exactly once per minute change, so every tick_handler call is a real
 // minute change) and the hour row's alongside it only when the hour also
@@ -1418,9 +1443,7 @@ static void start_time_animation(bool new_hour) {
   if (new_hour) {
     s_hours_glitch_step = 0;
   }
-  if (!s_time_anim_timer) {
-    s_time_anim_timer = app_timer_register(TIME_ANIM_INTERVAL_MS, time_anim_timer_callback, NULL);
-  }
+  ensure_anim_frame_timer();
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
@@ -1490,14 +1513,7 @@ static void main_window_load(Window *window) {
 }
 
 static void main_window_unload(Window *window) {
-  if (s_time_anim_timer) {
-    app_timer_cancel(s_time_anim_timer);
-    s_time_anim_timer = NULL;
-  }
-  if (s_heart_anim_timer) {
-    app_timer_cancel(s_heart_anim_timer);
-    s_heart_anim_timer = NULL;
-  }
+  cancel_anim_frame_timer();
   cancel_all_weather_anim_timers();
   layer_destroy(s_canvas_layer);
   for (int i = 0; i < WEATHER_ICON_COUNT; i++) {

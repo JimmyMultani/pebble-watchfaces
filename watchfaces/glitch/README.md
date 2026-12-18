@@ -9,12 +9,14 @@ corner-bracket complications for weather, heart rate, steps, and battery.
   "glitch" jitter animation on the digits every time the minute (or hour)
   changes.
 - **Four complication slots** — top, bottom, left, and right around the
-  time — each independently set to Date, Weather, Heart rate, Steps,
-  Battery, or hidden entirely.
+  time — each independently set to Date, Weather, Feels like, Heart
+  rate, Steps, Battery, or hidden entirely.
 - **Live weather**, fetched via your phone's location — shows a
   condition icon (sunny, partly cloudy, cloudy, rain, snow, or generic)
   plus the current temperature, in Celsius or Fahrenheit. Icons play a
-  small animation whenever the forecast condition changes.
+  small animation whenever the forecast condition changes. A separate
+  Feels like complication shows the apparent temperature with a
+  thermometer icon.
 - **Heart rate and step count**, read straight from the watch's own
   health sensors. The heart icon gives a quick pulse animation whenever
   your heart rate reading changes.
@@ -43,9 +45,10 @@ Configure Glitch from its settings page in the Pebble app (or the
 emulator's config webview):
 
 - **Complications** — one dropdown per slot (top/bottom/left/right):
-  None, Heart rate, Steps, Battery, Date, or Weather. Assigning a
-  complication to a new slot automatically clears it from wherever it was
-  before, so the same complication never shows twice at once.
+  None, Heart rate, Steps, Battery, Date, Weather, or Feels like.
+  Assigning a complication to a new slot automatically clears it from
+  wherever it was before, so the same complication never shows twice at
+  once.
 - **Time** — toggle between 12-hour and 24-hour display.
 - **Appearance** — pick the Dark or Light theme preset, or set your own
   background, text, and accent colors individually.
@@ -73,7 +76,8 @@ No M8 source code, font files, or other assets were used.
 
 **Icons:** the weather, steps, and heart-rate icons are converted from
 [pebble-dev/iconography](https://github.com/pebble-dev/iconography) SVGs
-(Apache License 2.0); the battery icons are original hand-drawn artwork.
+(Apache License 2.0); the battery and feels-like thermometer icons are
+original hand-drawn artwork.
 See
 [resources/images/THIRD_PARTY_NOTICES.md](resources/images/THIRD_PARTY_NOTICES.md)
 for the full per-icon breakdown.

@@ -1,8 +1,8 @@
 // All weather fetching/parsing/icon-mapping happens here on the phone side —
-// the watch only ever receives two small integers (weatherTemp,
-// weatherIconIndex) over AppMessage. This pattern (rather than fetching on
-// the watch) follows freakified/TimeStylePebble and coredevices'
-// weather-watchface template.
+// the watch only ever receives three small integers (weatherTemp,
+// weatherFeelsLike, weatherIconIndex) over AppMessage. This pattern (rather
+// than fetching on the watch) follows freakified/TimeStylePebble and
+// coredevices' weather-watchface template.
 
 // Icon index order — must match the weather_resource_ids array in
 // src/c/main.c's main_window_load.
@@ -116,7 +116,7 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
     latitude +
     '&longitude=' +
     longitude +
-    '&current=temperature_2m,weather_code' +
+    '&current=temperature_2m,apparent_temperature,weather_code' +
     (useFahrenheit ? '&temperature_unit=fahrenheit' : '');
 
   xhrRequest(
@@ -133,6 +133,7 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
       Pebble.sendAppMessage(
         {
           weatherTemp: Math.round(json.current.temperature_2m),
+          weatherFeelsLike: Math.round(json.current.apparent_temperature),
           weatherIconIndex: iconForCode(json.current.weather_code),
         },
         function () {

@@ -27,6 +27,9 @@
 #define BATTERY_ICON_SIZE 25
 #define BATTERY_ICON_LEVEL_COUNT 5
 #define HEART_ICON_SIZE 25
+// Hand-drawn thermometer in the same 25x25, 2px round-stroke style as the
+// pebble-dev/iconography weather icons (that set has no thermometer).
+#define FEELS_LIKE_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
@@ -80,8 +83,8 @@
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
-// Battery/Weather -- see get_slot_content), shared across both orientations
-// a complication can land in depending on slot assignment: narrow
+// Battery/Weather/Feels like -- see get_slot_content), shared across both
+// orientations a complication can land in depending on slot assignment: narrow
 // (left/right, icon stacked above text -- draw_narrow_badge) and wide
 // (top/bottom, icon beside text -- draw_wide_row). Two separate values, not
 // one, because the two layouts read differently at the same gap -- narrow's
@@ -100,6 +103,7 @@ typedef enum {
   SLOT_BATTERY = 3,
   SLOT_DATE = 4,
   SLOT_WEATHER = 5,
+  SLOT_FEELS_LIKE = 6,
 } SlotType;
 
 // Top/bottom have more horizontal room than vertical -- a 2-column icon+text
@@ -150,6 +154,7 @@ static GFont s_badge_font;
 static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GDrawCommandImage *s_steps_icon_image;
 static GDrawCommandImage *s_heart_icon_image;
+static GDrawCommandImage *s_feels_like_icon_image;
 // Indexed by battery_icon_level_index(s_battery_percent), not directly by
 // percent -- see BATTERY_ICON_LEVELS. Charging has no per-level set of its
 // own (single hand-drawn icon, same regardless of percent).
@@ -180,6 +185,9 @@ enum {
   PERSIST_KEY_WEATHER_FETCHED_AT,
   PERSIST_KEY_WEATHER_FAHRENHEIT,
   PERSIST_KEY_PAUSE_ANIMATIONS_ASLEEP,
+  // Appended (not grouped with the other weather keys above) so existing
+  // keys keep their values across upgrades.
+  PERSIST_KEY_WEATHER_FEELS_LIKE,
 };
 
 // How long a persisted weather reading counts as fresh enough to skip the
@@ -208,6 +216,9 @@ static GColor s_color_background;
 static GColor s_color_text;
 static GColor s_color_accent;
 static int32_t s_weather_temp = NO_TEMP_READING;
+// Open-Meteo's apparent_temperature, delivered alongside s_weather_temp in
+// the same reply and in the same unit.
+static int32_t s_weather_feels_like = NO_TEMP_READING;
 static int s_weather_icon_index = 0;
 // When s_weather_temp was received, and which unit it's in -- 0 / false
 // until a reading arrives or is restored by load_persisted_settings.
@@ -446,6 +457,7 @@ static void retint_icons(GColor background, GColor text) {
   }
   retint_pdc_to_colors(s_steps_icon_image, background, text);
   retint_pdc_to_colors(s_heart_icon_image, background, text);
+  retint_pdc_to_colors(s_feels_like_icon_image, background, text);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     retint_bitmap_to_color(s_battery_icon_bitmaps[i], text);
   }
@@ -753,7 +765,7 @@ static void draw_narrow_date_badge(GContext *ctx, GRect bounds, SafeArea area,
       GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-static void format_weather_text(char *buf, size_t len) {
+static void format_weather_text(int32_t temp, char *buf, size_t len) {
   // No degree sign -- graphics_draw_text silently drops the *leading*
   // character of any string containing it in a narrow badge box (isolated
   // via extensive A/B testing: box width/position/alignment/glyph-bounds
@@ -764,18 +776,18 @@ static void format_weather_text(char *buf, size_t len) {
   // be singled out with a trailing "F" while Celsius got nothing) and keeps
   // the narrow badge's width away from the digit-collision margin an extra
   // character would cost (see steps' "999K" clamp for the same concern).
-  if (s_weather_temp == NO_TEMP_READING) {
+  if (temp == NO_TEMP_READING) {
     snprintf(buf, len, "..");
   } else {
-    snprintf(buf, len, "%d", (int)s_weather_temp);
+    snprintf(buf, len, "%d", (int)temp);
   }
 }
 
 // Resolves a SlotType to its current icon/size/value text. Only handles the
-// slot types that render as icon+text (Heart/Steps/Battery/Weather) --
-// SLOT_NONE and SLOT_DATE are handled by their callers before reaching here
-// (see draw_narrow_slot/draw_wide_slot), so they fall through to the same
-// NULL-icon default as any unhandled value.
+// slot types that render as icon+text (Heart/Steps/Battery/Weather/Feels
+// like) -- SLOT_NONE and SLOT_DATE are handled by their callers before
+// reaching here (see draw_narrow_slot/draw_wide_slot), so they fall through
+// to the same NULL-icon default as any unhandled value.
 static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_out,
                               char *text_out, size_t text_len) {
   *icon_out = (Icon){0};
@@ -824,9 +836,14 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       snprintf(text_out, text_len, "%d", s_battery_percent);
       break;
     case SLOT_WEATHER:
-      format_weather_text(text_out, text_len);
+      format_weather_text(s_weather_temp, text_out, text_len);
       icon_out->pdc = s_weather_icon_images[s_weather_icon_index];
       *icon_size_out = WEATHER_ICON_SIZE;
+      break;
+    case SLOT_FEELS_LIKE:
+      format_weather_text(s_weather_feels_like, text_out, text_len);
+      icon_out->pdc = s_feels_like_icon_image;
+      *icon_size_out = FEELS_LIKE_ICON_SIZE;
       break;
     case SLOT_NONE:
     case SLOT_DATE:
@@ -1129,6 +1146,14 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
     persist_write_int(PERSIST_KEY_WEATHER_TEMP, s_weather_temp);
     persist_write_int(PERSIST_KEY_WEATHER_FETCHED_AT, (int32_t)s_weather_fetched_at);
     persist_write_bool(PERSIST_KEY_WEATHER_FAHRENHEIT, s_weather_is_fahrenheit);
+  }
+
+  // Always sent in the same reply as weatherTemp, so it shares
+  // s_weather_fetched_at/s_weather_is_fahrenheit rather than tracking its own.
+  Tuple *feels_like_tuple = dict_find(iterator, MESSAGE_KEY_weatherFeelsLike);
+  if (feels_like_tuple) {
+    s_weather_feels_like = feels_like_tuple->value->int32;
+    persist_write_int(PERSIST_KEY_WEATHER_FEELS_LIKE, s_weather_feels_like);
   }
 
   Tuple *icon_tuple = dict_find(iterator, MESSAGE_KEY_weatherIconIndex);
@@ -1443,6 +1468,7 @@ static void main_window_load(Window *window) {
   }
   s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_heart_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
+  s_feels_like_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_FEELS_LIKE_ICON);
 
   // Order must match BATTERY_ICON_LEVELS.
   uint32_t battery_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
@@ -1479,6 +1505,7 @@ static void main_window_unload(Window *window) {
   }
   gdraw_command_image_destroy(s_steps_icon_image);
   gdraw_command_image_destroy(s_heart_icon_image);
+  gdraw_command_image_destroy(s_feels_like_icon_image);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     gbitmap_destroy(s_battery_icon_bitmaps[i]);
   }
@@ -1543,6 +1570,9 @@ static void load_persisted_settings() {
     s_weather_fetched_at = (time_t)persist_read_int(PERSIST_KEY_WEATHER_FETCHED_AT);
     s_weather_is_fahrenheit = persist_read_bool(PERSIST_KEY_WEATHER_FAHRENHEIT);
   }
+  if (persist_exists(PERSIST_KEY_WEATHER_FEELS_LIKE)) {
+    s_weather_feels_like = persist_read_int(PERSIST_KEY_WEATHER_FEELS_LIKE);
+  }
   if (persist_exists(PERSIST_KEY_WEATHER_ICON)) {
     int index = persist_read_int(PERSIST_KEY_WEATHER_ICON);
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
@@ -1555,6 +1585,10 @@ static void load_persisted_settings() {
 // A negative age (watch clock moved backwards) counts as stale.
 static bool weather_cache_is_fresh(void) {
   if (s_weather_temp == NO_TEMP_READING) return false;
+  // A cache saved before the Feels like slot existed has no feels-like
+  // value -- treat it as stale so the first launch after upgrading fetches
+  // one instead of showing ".." for up to an hour.
+  if (s_weather_feels_like == NO_TEMP_READING) return false;
   if (s_weather_is_fahrenheit != s_use_fahrenheit) return false;
   time_t age = time(NULL) - s_weather_fetched_at;
   return age >= 0 && age < WEATHER_CACHE_MAX_AGE_S;

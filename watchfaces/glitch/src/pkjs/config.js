@@ -9,6 +9,7 @@ var SLOT_OPTIONS = [
   { label: 'Battery', value: '3' },
   { label: 'Date', value: '4' },
   { label: 'Weather', value: '5' },
+  { label: 'Feels like', value: '6' },
 ];
 
 module.exports = [

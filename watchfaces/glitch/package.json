@@ -39,6 +39,7 @@
       "animationsEnabled",
       "weatherUseFahrenheit",
       "weatherTemp",
+      "weatherFeelsLike",
       "weatherIconIndex",
       "requestWeatherUpdate",
       "themeMode",
@@ -156,6 +157,11 @@
           "type": "raw",
           "name": "IMAGE_HEART_ICON",
           "file": "images/heart-icon.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_FEELS_LIKE_ICON",
+          "file": "images/feels-like-icon.pdc"
         },
         {
           "type": "png",

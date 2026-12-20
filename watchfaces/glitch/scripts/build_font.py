@@ -3,8 +3,8 @@
 Run from this directory: `python3 build_font.py`. Requires `fontTools`
 (`pip install fonttools`).
 
-Contains exactly the 38 glyphs this watchface ever draws (A-Z, 0-9, space,
-hyphen) plus the mandatory .notdef -- see the "PixelRound.ttf" section of
+Contains exactly the 39 glyphs this watchface ever draws (A-Z, 0-9, space,
+hyphen, colon) plus the mandatory .notdef -- see the "PixelRound.ttf" section of
 ../README.md for why this replaced patching glyphs into the inherited
 VisitorTT1.ttf stock font. No "degree" glyph -- see the comment on
 SYMBOL_PATTERNS below.
@@ -79,10 +79,13 @@ WIDE_PATTERNS = {
 # work around the display, not the underlying bug.
 SYMBOL_PATTERNS = {
     'hyphen': ["000", "000", "000", "111", "000", "000", "000"],
+    # One column wide, so a "19:42" sunrise/sunset time stays narrow enough
+    # for a narrow badge. Each dot is one whole cell, not a dot-matrix speck.
+    'colon': ["0", "1", "0", "0", "0", "1", "0"],
 }
 
 CODEPOINTS = {
-    'space': 0x20, 'hyphen': 0x2D,
+    'space': 0x20, 'hyphen': 0x2D, 'colon': 0x3A,
     'zero': ord('0'), 'one': ord('1'), 'two': ord('2'), 'three': ord('3'), 'four': ord('4'),
     'five': ord('5'), 'six': ord('6'), 'seven': ord('7'), 'eight': ord('8'), 'nine': ord('9'),
 }
@@ -91,7 +94,7 @@ for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
 
 
 # Glyphs whose ink doesn't reach both the top and bottom of the 7-row grid
-# (hyphen only, now that degree has been removed -- see SYMBOL_PATTERNS
+# (hyphen and colon, now that degree has been removed -- see SYMBOL_PATTERNS
 # above) end up with a bounding box shorter than every other glyph's
 # (0..UNITS_PER_EM). This was tried as a fix for a real Pebble text-layout
 # bug (graphics_draw_text silently dropping a string's leading character
@@ -104,7 +107,7 @@ for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
 # actually used) at the grid's bottom-left and top-right corners; a true
 # zero-area point contour gets silently dropped by TTGlyphPen, so this is
 # the smallest contour that reliably survives and still expands the bbox.
-SHORT_GLYPHS = {'hyphen'}
+SHORT_GLYPHS = {'hyphen', 'colon'}
 
 
 def build_glyph(pattern, force_full_height=False):

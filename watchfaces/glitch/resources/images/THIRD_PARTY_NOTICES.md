@@ -123,3 +123,12 @@ gap where the bolt passes through the border bridged closed, so the whole
 family reads as one consistent design rather than two mismatched ones.
 Retinted at runtime via `retint_bitmap_to_color()`, not the weather/steps/
 heart PDC path, since these stay `GBitmap` raster resources.
+
+## Sunrise/sunset icons (`sunrise-icon.pdc`, `sunset-icon.pdc`)
+
+Derived from [pebble-dev/iconography](https://github.com/pebble-dev/iconography)
+(`pebbleos/Pebble_25x25_Sunrise.svg` and `pebbleos/Pebble_25x25_Sunset.svg`),
+licensed under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+Converted the same way as the weather icons above, with no changes.

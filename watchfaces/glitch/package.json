@@ -40,6 +40,8 @@
       "weatherUseFahrenheit",
       "weatherTemp",
       "weatherFeelsLike",
+      "sunriseNext",
+      "sunsetNext",
       "weatherIconIndex",
       "requestWeatherUpdate",
       "themeMode",
@@ -162,6 +164,16 @@
           "type": "raw",
           "name": "IMAGE_FEELS_LIKE_ICON",
           "file": "images/feels-like-icon.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_SUNRISE_ICON",
+          "file": "images/sunrise-icon.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_SUNSET_ICON",
+          "file": "images/sunset-icon.pdc"
         },
         {
           "type": "png",

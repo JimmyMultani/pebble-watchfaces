@@ -1,6 +1,7 @@
 // All weather fetching/parsing/icon-mapping happens here on the phone side —
-// the watch only ever receives three small integers (weatherTemp,
-// weatherFeelsLike, weatherIconIndex) over AppMessage. This pattern (rather
+// the watch only ever receives a few small integers (weatherTemp,
+// weatherFeelsLike, weatherIconIndex, sunriseNext, sunsetNext) over
+// AppMessage. This pattern (rather
 // than fetching on the watch) follows freakified/TimeStylePebble and
 // coredevices' weather-watchface template.
 
@@ -110,6 +111,18 @@ function onFetchFailed(message) {
   lastStart = null;
 }
 
+// The first time in `times` (unix seconds) that's still ahead of now, or 0
+// if none is. Open-Meteo returns one sunrise/sunset per day, so with 2 days
+// requested there's always a next one -- today's if it hasn't happened
+// yet, otherwise tomorrow's.
+function nextUpcoming(times) {
+  var now = Date.now() / 1000;
+  for (var i = 0; i < times.length; i++) {
+    if (times[i] > now) return times[i];
+  }
+  return 0;
+}
+
 function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
   var url =
     'https://api.open-meteo.com/v1/forecast?latitude=' +
@@ -117,6 +130,9 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
     '&longitude=' +
     longitude +
     '&current=temperature_2m,apparent_temperature,weather_code' +
+    // timezone=auto makes "today" the location's own day; unixtime makes
+    // sunrise/sunset plain UTC timestamps the watch can compare to time().
+    '&daily=sunrise,sunset&forecast_days=2&timezone=auto&timeformat=unixtime' +
     (useFahrenheit ? '&temperature_unit=fahrenheit' : '');
 
   xhrRequest(
@@ -135,6 +151,8 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
           weatherTemp: Math.round(json.current.temperature_2m),
           weatherFeelsLike: Math.round(json.current.apparent_temperature),
           weatherIconIndex: iconForCode(json.current.weather_code),
+          sunriseNext: nextUpcoming(json.daily.sunrise),
+          sunsetNext: nextUpcoming(json.daily.sunset),
         },
         function () {
           recordDelivery(useFahrenheit);

@@ -30,6 +30,8 @@
 // Hand-drawn thermometer in the same 25x25, 2px round-stroke style as the
 // pebble-dev/iconography weather icons (that set has no thermometer).
 #define FEELS_LIKE_ICON_SIZE 25
+// pebble-dev/iconography's Pebble_25x25_Sunrise/Sunset.svg.
+#define SUN_ICON_SIZE 25
 #define SAFE_AREA_MARGIN 6
 #define NO_TEMP_READING INT32_MIN
 #define NO_STEPS_READING INT32_MIN
@@ -91,11 +93,12 @@
 #define DATE_ROW_HEIGHT 14
 #define SLOT_TEXT_LEN 24
 // Icon-to-text gap for any complication rendered as icon+text (Heart/Steps/
-// Battery/Weather/Feels like -- see get_slot_content), shared across both
-// orientations a complication can land in depending on slot assignment: narrow
-// (left/right, icon stacked above text -- draw_narrow_badge) and wide
-// (top/bottom, icon beside text -- draw_wide_row). Two separate values, not
-// one, because the two layouts read differently at the same gap -- narrow's
+// Battery/Weather/Feels like/Sunrise -- see get_slot_content), shared
+// across both orientations a complication can land in depending on slot
+// assignment: narrow (left/right, icon stacked above text --
+// draw_narrow_badge) and wide (top/bottom, icon beside text --
+// draw_wide_row). Two separate values, not one, because the two layouts
+// read differently at the same gap -- narrow's
 // icon and text sit directly above/below each other, so it reads as
 // cramped at a given gap well before wide's side-by-side arrangement does.
 #define NARROW_BADGE_ICON_GAP 8
@@ -112,6 +115,7 @@ typedef enum {
   SLOT_DATE = 4,
   SLOT_WEATHER = 5,
   SLOT_FEELS_LIKE = 6,
+  SLOT_SUNRISE_SUNSET = 7,
 } SlotType;
 
 // Top/bottom have more horizontal room than vertical -- a 2-column icon+text
@@ -163,6 +167,8 @@ static GDrawCommandImage *s_weather_icon_images[WEATHER_ICON_COUNT];
 static GDrawCommandImage *s_steps_icon_image;
 static GDrawCommandImage *s_heart_icon_image;
 static GDrawCommandImage *s_feels_like_icon_image;
+static GDrawCommandImage *s_sunrise_icon_image;
+static GDrawCommandImage *s_sunset_icon_image;
 // Indexed by battery_icon_level_index(s_battery_percent), not directly by
 // percent -- see BATTERY_ICON_LEVELS. Charging has no per-level set of its
 // own (single hand-drawn icon, same regardless of percent).
@@ -196,6 +202,8 @@ enum {
   // Appended (not grouped with the other weather keys above) so existing
   // keys keep their values across upgrades.
   PERSIST_KEY_WEATHER_FEELS_LIKE,
+  PERSIST_KEY_SUNRISE_NEXT,
+  PERSIST_KEY_SUNSET_NEXT,
 };
 
 // How long a persisted weather reading counts as fresh enough to skip the
@@ -227,6 +235,15 @@ static int32_t s_weather_temp = NO_TEMP_READING;
 // Open-Meteo's apparent_temperature, delivered alongside s_weather_temp in
 // the same reply and in the same unit.
 static int32_t s_weather_feels_like = NO_TEMP_READING;
+// Next sunrise/sunset as of the last weather reply (UTC unix seconds, 0 if
+// Open-Meteo had none), from the same reply as s_weather_temp. Two values
+// are enough between hourly refreshes: once the sooner one passes, the
+// other is still ahead -- see get_sun_content.
+static time_t s_next_sunrise = 0;
+static time_t s_next_sunset = 0;
+// Whether any sunrise/sunset reading has arrived yet (even a 0 one) --
+// see weather_cache_is_fresh.
+static bool s_sun_times_received = false;
 static int s_weather_icon_index = 0;
 // When s_weather_temp was received, and which unit it's in -- 0 / false
 // until a reading arrives or is restored by load_persisted_settings.
@@ -470,6 +487,8 @@ static void retint_icons(GColor background, GColor text) {
   retint_pdc_to_colors(s_steps_icon_image, background, text);
   retint_pdc_to_colors(s_heart_icon_image, background, text);
   retint_pdc_to_colors(s_feels_like_icon_image, background, text);
+  retint_pdc_to_colors(s_sunrise_icon_image, background, text);
+  retint_pdc_to_colors(s_sunset_icon_image, background, text);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     retint_bitmap_to_color(s_battery_icon_bitmaps[i], text);
   }
@@ -795,12 +814,35 @@ static void format_weather_text(int32_t temp, char *buf, size_t len) {
   }
 }
 
-// Resolves a SlotType to its current icon/size/value text. Only handles the
+// Whichever of the next sunrise/sunset comes first, formatted like the main
+// time (12/24-hour, leading zero), with the matching icon. "--" once both
+// have passed, which only happens if weather hasn't refreshed in hours.
+// Narrow badges drop the colon: "17:08" (5 characters) runs into the minute
+// digits on emery, while "1708" is the same width as Steps' "999K", which
+// is known to fit (see get_slot_content).
+static void get_sun_content(bool narrow, Icon *icon_out, char *text_out, size_t text_len) {
+  time_t now = time(NULL);
+  bool has_sunrise = s_next_sunrise > now;
+  bool has_sunset = s_next_sunset > now;
+  bool show_sunrise = has_sunrise && (!has_sunset || s_next_sunrise < s_next_sunset);
+  icon_out->pdc = (show_sunrise || !has_sunset) ? s_sunrise_icon_image : s_sunset_icon_image;
+  if (!has_sunrise && !has_sunset) {
+    snprintf(text_out, text_len, "--");
+    return;
+  }
+  time_t next = show_sunrise ? s_next_sunrise : s_next_sunset;
+  const char *format = narrow ? (s_use_24h_time ? "%H%M" : "%I%M")
+                              : (s_use_24h_time ? "%H:%M" : "%I:%M");
+  strftime(text_out, text_len, format, localtime(&next));
+}
+
+// Resolves a SlotType to its current icon/size/value text, for a narrow
+// (left/right) or wide (top/bottom) slot. Only handles the
 // slot types that render as icon+text (Heart/Steps/Battery/Weather/Feels
-// like) -- SLOT_NONE and SLOT_DATE are handled by their callers before
+// like/Sunrise) -- SLOT_NONE and SLOT_DATE are handled by their callers before
 // reaching here (see draw_narrow_slot/draw_wide_slot), so they fall through
 // to the same NULL-icon default as any unhandled value.
-static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_out,
+static void get_slot_content(SlotType type, bool narrow, Icon *icon_out, int16_t *icon_size_out,
                               char *text_out, size_t text_len) {
   *icon_out = (Icon){0};
   switch (type) {
@@ -857,6 +899,10 @@ static void get_slot_content(SlotType type, Icon *icon_out, int16_t *icon_size_o
       icon_out->pdc = s_feels_like_icon_image;
       *icon_size_out = FEELS_LIKE_ICON_SIZE;
       break;
+    case SLOT_SUNRISE_SUNSET:
+      get_sun_content(narrow, icon_out, text_out, text_len);
+      *icon_size_out = SUN_ICON_SIZE;
+      break;
     case SLOT_NONE:
     case SLOT_DATE:
     default:
@@ -881,7 +927,7 @@ static void draw_narrow_slot(GContext *ctx, GRect bounds, SafeArea area,
   Icon icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
-  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
+  get_slot_content(type, /*narrow=*/true, &icon, &icon_size, text, sizeof(text));
   draw_narrow_badge(ctx, bounds, area, on_right, icon, icon_size, text);
 }
 
@@ -954,7 +1000,7 @@ static void draw_wide_slot(GContext *ctx, GRect bounds, SafeArea area,
   Icon icon;
   int16_t icon_size;
   static char text[SLOT_TEXT_LEN];
-  get_slot_content(type, &icon, &icon_size, text, sizeof(text));
+  get_slot_content(type, /*narrow=*/false, &icon, &icon_size, text, sizeof(text));
   draw_wide_row(ctx, bounds, area, position, icon, icon_size, text);
 }
 
@@ -1214,6 +1260,19 @@ static void inbox_received_callback(DictionaryIterator *iterator, void *context)
   if (feels_like_tuple) {
     s_weather_feels_like = feels_like_tuple->value->int32;
     persist_write_int(PERSIST_KEY_WEATHER_FEELS_LIKE, s_weather_feels_like);
+  }
+
+  Tuple *sunrise_tuple = dict_find(iterator, MESSAGE_KEY_sunriseNext);
+  if (sunrise_tuple) {
+    s_next_sunrise = (time_t)sunrise_tuple->value->int32;
+    s_sun_times_received = true;
+    persist_write_int(PERSIST_KEY_SUNRISE_NEXT, (int32_t)s_next_sunrise);
+  }
+  Tuple *sunset_tuple = dict_find(iterator, MESSAGE_KEY_sunsetNext);
+  if (sunset_tuple) {
+    s_next_sunset = (time_t)sunset_tuple->value->int32;
+    s_sun_times_received = true;
+    persist_write_int(PERSIST_KEY_SUNSET_NEXT, (int32_t)s_next_sunset);
   }
 
   Tuple *icon_tuple = dict_find(iterator, MESSAGE_KEY_weatherIconIndex);
@@ -1492,6 +1551,8 @@ static void main_window_load(Window *window) {
   s_steps_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_STEPS_ICON);
   s_heart_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_HEART_ICON);
   s_feels_like_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_FEELS_LIKE_ICON);
+  s_sunrise_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_SUNRISE_ICON);
+  s_sunset_icon_image = gdraw_command_image_create_with_resource(RESOURCE_ID_IMAGE_SUNSET_ICON);
 
   // Order must match BATTERY_ICON_LEVELS.
   uint32_t battery_resource_ids[BATTERY_ICON_LEVEL_COUNT] = {
@@ -1522,6 +1583,8 @@ static void main_window_unload(Window *window) {
   gdraw_command_image_destroy(s_steps_icon_image);
   gdraw_command_image_destroy(s_heart_icon_image);
   gdraw_command_image_destroy(s_feels_like_icon_image);
+  gdraw_command_image_destroy(s_sunrise_icon_image);
+  gdraw_command_image_destroy(s_sunset_icon_image);
   for (int i = 0; i < BATTERY_ICON_LEVEL_COUNT; i++) {
     gbitmap_destroy(s_battery_icon_bitmaps[i]);
   }
@@ -1589,6 +1652,11 @@ static void load_persisted_settings() {
   if (persist_exists(PERSIST_KEY_WEATHER_FEELS_LIKE)) {
     s_weather_feels_like = persist_read_int(PERSIST_KEY_WEATHER_FEELS_LIKE);
   }
+  if (persist_exists(PERSIST_KEY_SUNRISE_NEXT) && persist_exists(PERSIST_KEY_SUNSET_NEXT)) {
+    s_next_sunrise = (time_t)persist_read_int(PERSIST_KEY_SUNRISE_NEXT);
+    s_next_sunset = (time_t)persist_read_int(PERSIST_KEY_SUNSET_NEXT);
+    s_sun_times_received = true;
+  }
   if (persist_exists(PERSIST_KEY_WEATHER_ICON)) {
     int index = persist_read_int(PERSIST_KEY_WEATHER_ICON);
     if (index >= 0 && index < WEATHER_ICON_COUNT) {
@@ -1605,6 +1673,8 @@ static bool weather_cache_is_fresh(void) {
   // value -- treat it as stale so the first launch after upgrading fetches
   // one instead of showing ".." for up to an hour.
   if (s_weather_feels_like == NO_TEMP_READING) return false;
+  // Same upgrade reasoning for caches saved before Sunrise/sunset existed.
+  if (!s_sun_times_received) return false;
   if (s_weather_is_fahrenheit != s_use_fahrenheit) return false;
   time_t age = time(NULL) - s_weather_fetched_at;
   return age >= 0 && age < WEATHER_CACHE_MAX_AGE_S;

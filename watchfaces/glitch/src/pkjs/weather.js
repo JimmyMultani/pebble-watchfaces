@@ -1,6 +1,7 @@
 // All weather fetching/parsing/icon-mapping happens here on the phone side —
 // the watch only ever receives a few small integers (weatherTemp,
-// weatherFeelsLike, weatherIconIndex, sunriseNext, sunsetNext) over
+// weatherFeelsLike, weatherIconIndex, sunriseNext, sunsetNext,
+// weatherHigh, weatherLow) over
 // AppMessage. This pattern (rather
 // than fetching on the watch) follows freakified/TimeStylePebble and
 // coredevices' weather-watchface template.
@@ -132,7 +133,7 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
     '&current=temperature_2m,apparent_temperature,weather_code' +
     // timezone=auto makes "today" the location's own day; unixtime makes
     // sunrise/sunset plain UTC timestamps the watch can compare to time().
-    '&daily=sunrise,sunset&forecast_days=2&timezone=auto&timeformat=unixtime' +
+    '&daily=sunrise,sunset,temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto&timeformat=unixtime' +
     (useFahrenheit ? '&temperature_unit=fahrenheit' : '');
 
   xhrRequest(
@@ -153,6 +154,9 @@ function fetchAndSendWeather(latitude, longitude, useFahrenheit) {
           weatherIconIndex: iconForCode(json.current.weather_code),
           sunriseNext: nextUpcoming(json.daily.sunrise),
           sunsetNext: nextUpcoming(json.daily.sunset),
+          // Index 0 is today in the location's own timezone (timezone=auto).
+          weatherHigh: Math.round(json.daily.temperature_2m_max[0]),
+          weatherLow: Math.round(json.daily.temperature_2m_min[0]),
         },
         function () {
           recordDelivery(useFahrenheit);

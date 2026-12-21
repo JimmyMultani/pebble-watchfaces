@@ -3,8 +3,8 @@
 Run from this directory: `python3 build_font.py`. Requires `fontTools`
 (`pip install fonttools`).
 
-Contains exactly the 39 glyphs this watchface ever draws (A-Z, 0-9, space,
-hyphen, colon) plus the mandatory .notdef -- see the "PixelRound.ttf" section of
+Contains exactly the 40 glyphs this watchface ever draws (A-Z, 0-9, space,
+hyphen, colon, slash) plus the mandatory .notdef -- see the "PixelRound.ttf" section of
 ../README.md for why this replaced patching glyphs into the inherited
 VisitorTT1.ttf stock font. No "degree" glyph -- see the comment on
 SYMBOL_PATTERNS below.
@@ -82,10 +82,13 @@ SYMBOL_PATTERNS = {
     # One column wide, so a "19:42" sunrise/sunset time stays narrow enough
     # for a narrow badge. Each dot is one whole cell, not a dot-matrix speck.
     'colon': ["0", "1", "0", "0", "0", "1", "0"],
+    # High/low separator ("14/6"). Diagonal cells touch at corners, which
+    # renders cleanly on-device (same as K/X), unlike isolated cells.
+    'slash': ["001", "001", "010", "010", "010", "100", "100"],
 }
 
 CODEPOINTS = {
-    'space': 0x20, 'hyphen': 0x2D, 'colon': 0x3A,
+    'space': 0x20, 'hyphen': 0x2D, 'colon': 0x3A, 'slash': 0x2F,
     'zero': ord('0'), 'one': ord('1'), 'two': ord('2'), 'three': ord('3'), 'four': ord('4'),
     'five': ord('5'), 'six': ord('6'), 'seven': ord('7'), 'eight': ord('8'), 'nine': ord('9'),
 }

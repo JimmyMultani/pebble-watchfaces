@@ -214,7 +214,9 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: ci-screenshots
           publish_dir: screenshots
-          destination_dir: pr-${{ github.event.pull_request.number }}
+          # One folder per head commit, so a new push gets new image URLs instead
+          # of reusing ones GitHub's image proxy may have cached from an older push.
+          destination_dir: pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}
           keep_files: true
           user_name: github-actions[bot]
           user_email: github-actions[bot]@users.noreply.github.com
@@ -241,10 +243,8 @@ jobs:
 
             if [ "${{ steps.check-screenshots.outputs.has_screenshots }}" = "true" ]; then
               echo
-              path="pr-${{ github.event.pull_request.number }}"
-              # raw.githubusercontent.com 404s on private repos (unauthenticated CDN); the
-              # github.com blob URL with ?raw=true renders through the viewer's own session.
-              base_url="https://github.com/${{ github.repository }}/blob/ci-screenshots/${path}"
+              path="pr-${{ github.event.pull_request.number }}/${{ github.event.pull_request.head.sha }}"
+              base_url="https://raw.githubusercontent.com/${{ github.repository }}/ci-screenshots/${path}"
 
               watchfaces=$(jq -r .watchface statuses/*.json | sort -u)
               for watchface in $watchfaces; do
@@ -256,7 +256,7 @@ jobs:
                   echo "<td align=\"center\">"
                   echo
                   if [ -e "screenshots/$name" ]; then
-                    echo "![${name}](${base_url}/${name}?raw=true)"
+                    echo "![${name}](${base_url}/${name})"
                   else
                     echo "_no screenshot_"
                   fi

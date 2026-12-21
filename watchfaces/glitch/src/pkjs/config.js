@@ -11,6 +11,7 @@ var SLOT_OPTIONS = [
   { label: 'Weather', value: '5' },
   { label: 'Feels like', value: '6' },
   { label: 'Sunrise/sunset', value: '7' },
+  { label: 'High/low', value: '8' },
 ];
 
 module.exports = [

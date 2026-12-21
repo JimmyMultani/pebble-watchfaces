@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.4...glitch-v1.2.0) (2026-12-21)
+
+
+### Features
+
+* Add a "Feels like" temperature complication to Glitch ([#153](https://github.com/JimmyMultani/pebble-watchfaces/issues/153)) ([ca84107](https://github.com/JimmyMultani/pebble-watchfaces/commit/ca84107ca389b67ca25ac436eb7bc5aeb2377e27))
+* Add a Feels like temperature complication to Glitch ([ca84107](https://github.com/JimmyMultani/pebble-watchfaces/commit/ca84107ca389b67ca25ac436eb7bc5aeb2377e27)), refs [#152](https://github.com/JimmyMultani/pebble-watchfaces/issues/152)
+* Add a Sunrise/sunset complication to Glitch ([#167](https://github.com/JimmyMultani/pebble-watchfaces/issues/167)) ([d581cd1](https://github.com/JimmyMultani/pebble-watchfaces/commit/d581cd1d5e207ba4eb993c7e0449e6b8909f76e8)), refs [#158](https://github.com/JimmyMultani/pebble-watchfaces/issues/158)
+
+
+### Performance Improvements
+
+* Share one frame timer between the Glitch minute glitch and heart pulse ([#155](https://github.com/JimmyMultani/pebble-watchfaces/issues/155)) ([9cdb5c3](https://github.com/JimmyMultani/pebble-watchfaces/commit/9cdb5c30dc3efd5354baa33813cf4be03a3e31c1)), refs [#151](https://github.com/JimmyMultani/pebble-watchfaces/issues/151)
+
 ## [1.1.4](https://github.com/JimmyMultani/pebble-watchfaces/compare/glitch-v1.1.3...glitch-v1.1.4) (2026-12-13)
 
 

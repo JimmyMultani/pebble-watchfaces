@@ -269,7 +269,7 @@ jobs:
             fi
           } > comment.md
 
-      - uses: marocchino/sticky-pull-request-comment@v3
+      - uses: marocchino/sticky-pull-request-comment@v4
         with:
           header: emulator-smoke-test
           recreate: true

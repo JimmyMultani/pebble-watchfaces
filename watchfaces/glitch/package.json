@@ -42,6 +42,8 @@
       "weatherFeelsLike",
       "sunriseNext",
       "sunsetNext",
+      "weatherHigh",
+      "weatherLow",
       "weatherIconIndex",
       "requestWeatherUpdate",
       "themeMode",
@@ -174,6 +176,11 @@
           "type": "raw",
           "name": "IMAGE_SUNSET_ICON",
           "file": "images/sunset-icon.pdc"
+        },
+        {
+          "type": "raw",
+          "name": "IMAGE_HIGH_LOW_ICON",
+          "file": "images/high-low-icon.pdc"
         },
         {
           "type": "png",

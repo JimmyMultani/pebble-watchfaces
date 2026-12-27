@@ -162,14 +162,15 @@ jobs:
         run: |
           echo "tag_name=$(printf '%s' "$RELEASE_INFO" | jq -r --arg p "$PATH_KEY" '.[$p].tag_name')" >> "$GITHUB_OUTPUT"
 
-      # Only package.json and store-assets/ are needed -- no dependencies are
-      # installed in this job.
+      # Only package.json, store-assets/ and the release notes filter are
+      # needed -- no dependencies are installed in this job.
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.info.outputs.tag_name }}
           sparse-checkout: |
             ${{ matrix.path }}/package.json
             ${{ matrix.path }}/store-assets
+            .github/scripts/store-release-notes.jq
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v8
@@ -195,7 +196,9 @@ jobs:
             echo "::error::No pebble.appStoreId in $PATH_KEY/package.json. Do the first publish locally and record the app ID (see README)."
             exit 1
           fi
-          release_notes=$(printf '%s' "$RELEASE_INFO" | jq -r --arg p "$PATH_KEY" '.[$p].body')
+          # The App Store shows release notes verbatim, so send plain text.
+          release_notes=$(printf '%s' "$RELEASE_INFO" | jq --arg p "$PATH_KEY" '.[$p].body' \
+            | jq -r -f "$GITHUB_WORKSPACE/.github/scripts/store-release-notes.jq")
 
           token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$API_BASE" | jq -r .value)

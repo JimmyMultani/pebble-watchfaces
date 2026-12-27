@@ -89,6 +89,8 @@ release gets no PR and no release. Merging that PR:
    Release, then `publish`, which uploads the same `.pbw` (plus any curated
    `store-assets/*_screenshot.png`) as a live release on the Pebble App
    Store. Release and publish happen together, with no separate manual step.
+   The App Store shows release notes verbatim, so `publish` first converts
+   them to plain text with `.github/scripts/store-release-notes.jq`.
 
 `publish` authenticates with a short-lived GitHub Actions OIDC token, so no
 App Store credentials are stored in the repo. The App Store accepts these
